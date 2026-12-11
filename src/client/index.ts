@@ -1,3 +1,4 @@
+import { treaty, type Treaty } from "@elysiajs/eden";
 import { isProtocolEvent } from "../protocol/index.ts";
 import type {
   AnonSettings,
@@ -12,11 +13,17 @@ import type {
   SendMessageRequest,
   SendMessageResponse,
 } from "../protocol/index.ts";
+import type { SessionApp } from "../server/app.ts";
 
 /**
  * Session API client for the resident local service (0012), usable in Bun
- * and in browsers (0013): it imports only `src/protocol/` and uses only
- * the standard `fetch` and `WebSocket` globals, both injectable for tests.
+ * and in browsers (0013): runtime imports are `src/protocol/` plus Eden
+ * Treaty; the server app is referenced type-only (0018 exemption) so
+ * Treaty calls are typed end-to-end against the Elysia routes. HTTP
+ * goes through Treaty; `subscribeEvents` keeps a manual WebSocket (see
+ * its doc comment), and `exportMemoryMarkdown` keeps a manual fetch
+ * because Treaty's response handling is JSON/stream-oriented.
+ * The standard `fetch` and `WebSocket` globals remain injectable for tests.
  *
  * Wire contract (the server in V1-15 must implement exactly this):
  * - Base URL such as `http://127.0.0.1:PORT`; a trailing slash is stripped.
@@ -199,6 +206,18 @@ function parseProtocolError(text: string): ProtocolError | undefined {
   return { error: { code, message } };
 }
 
+/** Protocol-error extraction from an already-parsed Treaty error value. */
+function protocolErrorFromValue(value: unknown): ProtocolError | undefined {
+  if (typeof value === "string") {
+    return parseProtocolError(value);
+  }
+  try {
+    return parseProtocolError(JSON.stringify(value) ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
 function toMessage(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) {
     return error.message;
@@ -219,13 +238,18 @@ function toMessage(error: unknown): string {
  * HTTP and WebSocket client for the Session API. Methods validate their
  * inputs, preserve fetch failures as {@link SessionClientError} causes,
  * and validate success bodies only shallowly (a parsed JSON object);
- * callers still receive the protocol-typed response.
+ * callers still receive the protocol-typed response. HTTP methods are
+ * Eden Treaty calls against the server app type; Treaty creation
+ * failures surface through its `{ error }` channel and are mapped by
+ * `#invoke` onto the same {@link SessionClientError} shapes the manual
+ * fetch client produced.
  */
 export class SessionClient {
   readonly #baseUrl: string;
   readonly #token: string;
   readonly #fetchFn: typeof fetch;
   readonly #webSocketFactory: (url: string) => MinimalWebSocket;
+  readonly #api: Treaty.Create<SessionApp>;
 
   constructor(options: SessionClientOptions) {
     if (
@@ -247,17 +271,29 @@ export class SessionClient {
     this.#fetchFn = options.fetchFn ?? fetch.bind(globalThis);
     this.#webSocketFactory =
       options.webSocketFactory ?? ((url: string): MinimalWebSocket => new WebSocket(url));
-  }
-
-  async createSession(request?: CreateSessionRequest): Promise<CreateSessionResponse> {
-    return this.#request<CreateSessionResponse>("/sessions", {
-      method: "POST",
-      body: request ?? {},
+    this.#api = treaty<SessionApp>(this.#baseUrl, {
+      // Route every Treaty request through the injected (or bound
+      // global) fetch so tests and the browser receiver-binding stay
+      // exactly as they were with the manual fetch client. The cast
+      // follows Bun's own guidance for fetch-shaped functions without
+      // `fetch.preconnect` (Treaty only ever calls (url, init)).
+      fetcher: (async (input: RequestInfo | URL, init?: RequestInit) =>
+        this.#fetchFn(input, init)) as typeof fetch,
+      headers: { Authorization: `Bearer ${this.#token}` },
+      // Dates must stay strings on the wire types (the protocol
+      // timestamps are ISO strings, not Date instances).
+      parseDate: false,
     });
   }
 
+  async createSession(request?: CreateSessionRequest): Promise<CreateSessionResponse> {
+    return this.#invoke<CreateSessionResponse>(
+      this.#api.sessions.post(request ?? {}),
+    );
+  }
+
   async listSessions(): Promise<ListSessionsResponse> {
-    return this.#request<ListSessionsResponse>("/sessions", { method: "GET" });
+    return this.#invoke<ListSessionsResponse>(this.#api.sessions.get());
   }
 
   async sendMessage(
@@ -265,40 +301,42 @@ export class SessionClient {
     request: SendMessageRequest,
     options?: { signal?: AbortSignal },
   ): Promise<SendMessageResponse> {
-    return this.#request<SendMessageResponse>(
-      `/sessions/${encodeSessionId(sessionId)}/messages`,
-      {
-        method: "POST",
-        body: request,
-        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-      },
+    // Treaty inserts path params verbatim, so the id is pre-encoded
+    // here (encodeSessionId also keeps the non-empty validation).
+    return this.#invoke<SendMessageResponse>(
+      this.#api
+        .sessions({ id: encodeSessionId(sessionId) })
+        .messages.post(
+          request,
+          options?.signal !== undefined
+            ? { fetch: { signal: options.signal } }
+            : undefined,
+        ),
     );
   }
 
   async cancelSession(sessionId: string): Promise<CancelSessionResponse> {
-    return this.#request<CancelSessionResponse>(
-      `/sessions/${encodeSessionId(sessionId)}/cancel`,
-      { method: "POST" },
+    return this.#invoke<CancelSessionResponse>(
+      this.#api.sessions({ id: encodeSessionId(sessionId) }).cancel.post(),
     );
   }
 
   async getSessionState(sessionId: string): Promise<GetSessionStateResponse> {
-    return this.#request<GetSessionStateResponse>(
-      `/sessions/${encodeSessionId(sessionId)}`,
-      { method: "GET" },
+    return this.#invoke<GetSessionStateResponse>(
+      this.#api.sessions({ id: encodeSessionId(sessionId) }).get(),
     );
   }
 
   /** Current user settings (Router model, efforts) and where they live. */
   async getSettings(): Promise<{ settings: AnonSettings; path: string }> {
-    return this.#request("/admin/settings", { method: "GET" });
+    return this.#invoke(this.#api.admin.settings.get());
   }
 
   /** Replace user settings (validated server-side); applies to the next run. */
   async saveSettings(
     settings: AnonSettings,
   ): Promise<{ settings: AnonSettings }> {
-    return this.#request("/admin/settings", { method: "PUT", body: settings });
+    return this.#invoke(this.#api.admin.settings.put(settings));
   }
 
   /** Model registry entries plus the reachable model ids from live configs. */
@@ -307,41 +345,59 @@ export class SessionClient {
     reachableModelIds: readonly string[];
     path: string;
   }> {
-    return this.#request("/admin/models", { method: "GET" });
+    return this.#invoke(this.#api.admin.models.get());
   }
 
   /** Create or replace one registry entry by model id. */
   async upsertModel(entry: ModelEntry): Promise<ModelEntry> {
-    return this.#request<ModelEntry>(
-      `/admin/models/${encodeURIComponent(entry.id)}`,
-      { method: "PUT", body: entry },
+    // Rebuild the body field by field with tags copied into a mutable
+    // array: the protocol type is readonly, while Treaty's
+    // schema-derived body type is mutable.
+    const body = {
+      id: entry.id,
+      ...(entry.benchmarks !== undefined ? { benchmarks: entry.benchmarks } : {}),
+      ...(entry.cost !== undefined ? { cost: entry.cost } : {}),
+      ...(entry.latency !== undefined ? { latency: entry.latency } : {}),
+      ...(entry.tags !== undefined ? { tags: [...entry.tags] } : {}),
+      ...(entry.effort !== undefined ? { effort: entry.effort } : {}),
+    };
+    return this.#invoke<ModelEntry>(
+      this.#api.admin.models({ id: encodeURIComponent(entry.id) }).put(body),
     );
   }
 
   /** Remove one registry entry by model id. */
   async deleteModel(id: string): Promise<{ deleted: boolean }> {
-    return this.#request(`/admin/models/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    return this.#invoke(
+      this.#api.admin.models({ id: encodeURIComponent(id) }).delete(),
+    );
   }
 
   /** List long-term memories, optionally filtered to one scope. */
   async listMemory(
     scope?: { kind: string; id: string },
   ): Promise<{ memories: readonly MemoryRecordWire[] }> {
-    return this.#request(`/admin/memory${memoryScopeQuery(scope)}`, {
-      method: "GET",
-    });
+    return this.#invoke(
+      scope === undefined
+        ? this.#api.admin.memory.get()
+        : this.#api.admin.memory.get({
+            query: { scopeKind: scope.kind, scopeId: scope.id },
+          }),
+    );
   }
 
   /** Remove one long-term memory by id. */
   async deleteMemory(id: string): Promise<{ deleted: boolean }> {
-    return this.#request(`/admin/memory/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    return this.#invoke(
+      this.#api.admin.memory({ id: encodeURIComponent(id) }).delete(),
+    );
   }
 
-  /** Export long-term memories as Markdown, optionally for one scope. */
+  /**
+   * Export long-term memories as Markdown, optionally for one scope.
+   * Stays a manual fetch: Treaty's response handling is built around
+   * JSON/stream bodies, while this route returns a plain text document.
+   */
   async exportMemoryMarkdown(scope?: { kind: string; id: string }): Promise<string> {
     return this.#requestText(`/admin/memory.md${memoryScopeQuery(scope)}`, {
       method: "GET",
@@ -353,6 +409,15 @@ export class SessionClient {
    * messages go to `onEvent`; invalid JSON, schema-invalid events, and
    * socket errors go to `options.onError` (when given) and are skipped —
    * the handler never throws back into the socket.
+   *
+   * Deliberately not Eden Treaty's WS client: `EdenWS` hardcodes the
+   * global `WebSocket` constructor (no factory injection, which this
+   * client's public options and tests rely on), parses frames itself
+   * instead of leaving invalid-payload routing to `onError`, and its
+   * `close()` returns the wrapper rather than a promise tied to the
+   * socket's close event. The manual implementation preserves the
+   * established semantics (replay query, abort signal, idempotent
+   * unsubscribe promise) exactly.
    */
   subscribeEvents(
     sessionId: string,
@@ -497,36 +562,82 @@ export class SessionClient {
     return `${wsBase}/sessions/${encodedSessionId}/events?token=${encodeURIComponent(this.#token)}${replayParam}`;
   }
 
-  async #request<T>(
-    path: string,
-    init: { method: string; body?: unknown; signal?: AbortSignal },
-  ): Promise<T> {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.#token}`,
-    };
-    let body: string | undefined;
-    if (init.body !== undefined) {
-      headers["Content-Type"] = "application/json";
+  /**
+   * Awaits a Treaty call and maps its `{ data, error, status }` result
+   * onto the client's established error shapes:
+   * - Treaty creation failures (the fetcher threw) arrive as an error
+   *   whose value is the original cause -> `SessionClientError` with
+   *   that message and cause, no status (as the manual client did);
+   * - a parsed `ProtocolError` body -> status + code + message;
+   * - any other error body -> status + sanitized text excerpt;
+   * - a success body that is not a JSON object -> status-tagged error.
+   * A rejecting Treaty promise (unparseable JSON success body) maps to
+   * the manual client's "invalid JSON response" error.
+   */
+  async #invoke<T>(pending: Promise<unknown>): Promise<T> {
+    let result: unknown;
+    try {
+      result = await pending;
+    } catch (error) {
+      throw new SessionClientError(`invalid JSON response: ${toMessage(error)}`, {
+        cause: error,
+      });
+    }
+    if (!isPlainRecord(result) || !("data" in result) || !("error" in result)) {
+      throw new SessionClientError("invalid response from treaty client");
+    }
+    const status: unknown = result["status"];
+    const statusOption =
+      typeof status === "number" ? { status } : undefined;
+    const error: unknown = result["error"];
+    if (error === null) {
+      const data: unknown = result["data"];
+      // Shallow success validation: the contract promises a JSON object.
+      if (!isPlainRecord(data)) {
+        throw new SessionClientError(
+          "response body is not a JSON object",
+          statusOption,
+        );
+      }
+      return data as unknown as T;
+    }
+    // Treaty's error is an EdenFetchError instance (not a plain
+    // record), so read `value` by property access.
+    const value: unknown =
+      typeof error === "object" && error !== null && "value" in error
+        ? (error as { value: unknown }).value
+        : undefined;
+    if (value instanceof Error) {
+      throw new SessionClientError(value.message, { cause: value });
+    }
+    const protocolError = protocolErrorFromValue(value);
+    if (protocolError !== undefined) {
+      throw new SessionClientError(protocolError.error.message, {
+        ...(statusOption ?? {}),
+        code: protocolError.error.code,
+      });
+    }
+    let excerpt = "";
+    if (typeof value === "string") {
+      excerpt = value;
+    } else if (value !== undefined) {
       try {
-        body = JSON.stringify(init.body);
-      } catch (error) {
-        throw new SessionClientError(toMessage(error), { cause: error });
+        excerpt = JSON.stringify(value) ?? "";
+      } catch {
+        excerpt = "";
       }
     }
-    const fetchInit: RequestInit = {
-      method: init.method,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      ...(init.signal !== undefined ? { signal: init.signal } : {}),
-    };
-
-    let response: Response;
-    try {
-      response = await this.#fetchFn(`${this.#baseUrl}${path}`, fetchInit);
-    } catch (error) {
-      throw new SessionClientError(toMessage(error), { cause: error });
-    }
-    return this.#parseResponse<T>(response);
+    excerpt = excerpt.slice(0, HTTP_ERROR_EXCERPT_CHARS);
+    throw new SessionClientError(
+      statusOption !== undefined
+        ? excerpt.length > 0
+          ? `HTTP ${statusOption.status}: ${excerpt}`
+          : `HTTP ${statusOption.status}`
+        : excerpt.length > 0
+          ? excerpt
+          : "HTTP request failed",
+      statusOption,
+    );
   }
 
   async #requestText(
@@ -593,57 +704,6 @@ export class SessionClient {
     }
   }
 
-  async #parseResponse<T>(response: Response): Promise<T> {
-    const status: unknown = response.status;
-    const ok =
-      typeof status === "number"
-        ? status >= 200 && status < 300
-        : response.ok === true;
-
-    if (!ok) {
-      const text = await readBodyTextBestEffort(response);
-      const protocolError = parseProtocolError(text);
-      if (protocolError !== undefined) {
-        throw new SessionClientError(protocolError.error.message, {
-          ...(typeof status === "number" ? { status } : {}),
-          code: protocolError.error.code,
-        });
-      }
-      const excerpt = text.slice(0, HTTP_ERROR_EXCERPT_CHARS);
-      throw new SessionClientError(
-        typeof status === "number"
-          ? excerpt.length > 0
-            ? `HTTP ${status}: ${excerpt}`
-            : `HTTP ${status}`
-          : excerpt.length > 0
-            ? excerpt
-            : "HTTP request failed",
-        typeof status === "number" ? { status } : undefined,
-      );
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = await readBodyJson(response);
-    } catch (error) {
-      throw new SessionClientError(
-        `invalid JSON response: ${toMessage(error)}`,
-        {
-          ...(typeof status === "number" ? { status } : {}),
-          cause: error,
-        },
-      );
-    }
-    // Shallow success validation: the contract promises a JSON object.
-    // Deeper field validation is the protocol guards' job (events) or is
-    // left to typed callers for session payloads.
-    if (!isPlainRecord(parsed)) {
-      throw new SessionClientError("response body is not a JSON object", {
-        ...(typeof status === "number" ? { status } : {}),
-      });
-    }
-    return parsed as unknown as T;
-  }
 }
 
 function memoryScopeQuery(scope?: { kind: string; id: string }): string {
@@ -677,14 +737,6 @@ async function readBodyTextBestEffort(response: Response): Promise<string> {
   } catch {
     return "";
   }
-}
-
-async function readBodyJson(response: Response): Promise<unknown> {
-  if (typeof response.text === "function") {
-    const text = await response.text();
-    return JSON.parse(text) as unknown;
-  }
-  return response.json() as Promise<unknown>;
 }
 
 /**

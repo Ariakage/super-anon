@@ -1,30 +1,22 @@
 import type { ProtocolError } from "../protocol/index.ts";
 import { ModelRegistryError } from "../runtime/model-registry/index.ts";
 import { AnonSettingsError } from "../runtime/settings/index.ts";
-import type { ModelAdminApi } from "./composition.ts";
-import { renderWebUiHtml, type WebUiAssets } from "./webui.ts";
+import type { MemoryScope } from "../runtime/router/memory-hooks.ts";
 import {
   SessionBusyError,
   SessionNotFoundError,
 } from "../runtime/router/session-service.ts";
-import type { SessionService } from "../runtime/router/session-service.ts";
-import type { MemoryScope } from "../runtime/router/memory-hooks.ts";
 
 /**
- * HTTP/WebSocket transport for the resident local service (0012).
+ * Transport helpers for the resident local service (0012), shared by
+ * the Elysia app in `./app.ts`: loopback Host/Origin checks, token
+ * comparison, request-path redaction for logs, JSON body reading, and
+ * the `ProtocolError` mapping every failure is funnelled through.
  *
- * This module is deliberately socket-free: {@link createSessionRequestHandler}
- * takes a standard `Request` and returns a standard `Response` (or
- * `undefined` after a successful WebSocket upgrade), so it can be unit
- * tested without binding a port. `src/server/serve.ts` binds it with
- * `Bun.serve` (0013 allows the server zone to import the runtime).
- *
- * Security, applied to every request (0012):
- * - loopback only: the `Host` header (falling back to the URL host when no
- *   header is present, as with in-process `Request` objects) and any
+ * Security invariants (0012):
+ * - loopback only: the `Host` header (falling back to the URL host when
+ *   no header is present, as with in-process `Request` objects) and any
  *   `Origin` header must name a loopback host;
- * - a per-start token: Bearer for HTTP, `?token=` for the WebSocket
- *   upgrade, compared without an early exit on the secret;
  * - logs never contain the query string (which carries the WebSocket
  *   token), headers, or the token itself.
  */
@@ -41,29 +33,6 @@ export class ServerAlreadyRunningError extends Error {
     this.port = options?.port;
   }
 }
-
-/** Minimal structural view of the upgrade surface the handler needs. */
-export interface SessionUpgradeServer {
-  upgrade(
-    request: Request,
-    options?: { data?: unknown },
-  ): boolean;
-}
-
-export interface SessionRequestHandlerDeps {
-  service: SessionService;
-  token: string;
-  logger?: (line: string) => void;
-  /** WebUI page/bundle assets; when absent the page routes 404. */
-  webUi?: WebUiAssets;
-  /** Model/settings admin API; when absent the admin routes 404. */
-  admin?: ModelAdminApi;
-}
-
-export type SessionRequestHandler = (
-  request: Request,
-  server?: SessionUpgradeServer,
-) => Promise<Response | undefined>;
 
 /** Status/code/message triple used to build a `ProtocolError` body. */
 export interface ProtocolErrorMapping {
@@ -173,10 +142,6 @@ function forbidden(message: string): HttpRequestError {
   return new HttpRequestError(403, "forbidden", message);
 }
 
-function unauthorized(): HttpRequestError {
-  return new HttpRequestError(401, "unauthorized", "unauthorized");
-}
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
@@ -239,7 +204,7 @@ function isLoopbackHostname(hostname: string | undefined): boolean {
  * header (it is normally added by the HTTP stack), so a missing header
  * falls back to the hostname of the request URL itself.
  */
-function hostIsLoopback(request: Request, url: URL): boolean {
+export function hostIsLoopback(request: Request, url: URL): boolean {
   const hostHeader = request.headers.get("host");
   if (hostHeader !== null) {
     return isLoopbackHostname(hostnameFromHostHeader(hostHeader));
@@ -247,7 +212,7 @@ function hostIsLoopback(request: Request, url: URL): boolean {
   return isLoopbackHostname(url.hostname);
 }
 
-function originIsLoopback(request: Request): boolean {
+export function originIsLoopback(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (origin === null) {
     return true;
@@ -263,7 +228,17 @@ function originIsLoopback(request: Request): boolean {
   return isLoopbackHostname(hostname);
 }
 
-function bearerToken(request: Request): string | undefined {
+/** Throws the 403 protocol errors when Host/Origin are not loopback. */
+export function assertLoopbackRequest(request: Request, url: URL): void {
+  if (!hostIsLoopback(request, url)) {
+    throw forbidden("Host header is not a loopback host");
+  }
+  if (!originIsLoopback(request)) {
+    throw forbidden("Origin header is not a loopback origin");
+  }
+}
+
+export function bearerToken(request: Request): string | undefined {
   const header = request.headers.get("authorization");
   if (header === null) {
     return undefined;
@@ -272,118 +247,22 @@ function bearerToken(request: Request): string | undefined {
   return match?.[1];
 }
 
-type RouteKind =
-  | "sessions"
-  | "session"
-  | "messages"
-  | "cancel"
-  | "events"
-  | "webui-page"
-  | "webui-bundle"
-  | "favicon"
-  | "admin-settings"
-  | "admin-models"
-  | "admin-model"
-  | "admin-memory"
-  | "admin-memory-md"
-  | "admin-memory-item"
-  | "unknown";
-
-interface ParsedRoute {
-  kind: RouteKind;
-  sessionId?: string;
+export function parseRequestUrl(request: Request): URL {
+  try {
+    return new URL(request.url);
+  } catch {
+    // Tolerate relative URLs from in-process doubles.
+    return new URL(request.url, "http://127.0.0.1");
+  }
 }
 
-function parseRoute(pathname: string): ParsedRoute {
-  const trimmed =
-    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  if (trimmed === "/") {
-    return { kind: "webui-page" };
-  }
-  if (trimmed === "") {
-    return { kind: "unknown" };
-  }
-  const rawSegments = trimmed.split("/").filter((segment, index) => {
-    // Keep empty interior segments visible so `/sessions//x` is not
-    // silently treated as `/sessions/x`; drop only the leading empty
-    // segment produced by the leading slash.
-    return index !== 0 || segment.length !== 0;
-  });
-  const segments: string[] = [];
-  for (const raw of rawSegments) {
-    try {
-      segments.push(decodeURIComponent(raw));
-    } catch {
-      throw badRequest("malformed path encoding");
-    }
-  }
-
-  const [first, second, third] = segments;
-  if (segments.length === 1 && first === "index.html") {
-    return { kind: "webui-page" };
-  }
-  if (segments.length === 1 && first === "webui.js") {
-    return { kind: "webui-bundle" };
-  }
-  if (segments.length === 1 && first === "favicon.ico") {
-    return { kind: "favicon" };
-  }
-  if (segments.length === 1 && first === "sessions") {
-    return { kind: "sessions" };
-  }
-  if (segments.length === 2 && first === "admin" && second === "settings") {
-    return { kind: "admin-settings" };
-  }
-  if (segments.length === 2 && first === "admin" && second === "memory") {
-    return { kind: "admin-memory" };
-  }
-  if (segments.length === 2 && first === "admin" && second === "memory.md") {
-    return { kind: "admin-memory-md" };
-  }
-  if (
-    segments.length === 3 &&
-    first === "admin" &&
-    second === "memory" &&
-    third !== undefined &&
-    third.length > 0
-  ) {
-    return { kind: "admin-memory-item", sessionId: third };
-  }
-  if (segments.length === 2 && first === "admin" && second === "models") {
-    return { kind: "admin-models" };
-  }
-  if (
-    segments.length === 3 &&
-    first === "admin" &&
-    second === "models" &&
-    third !== undefined &&
-    third.length > 0
-  ) {
-    return { kind: "admin-model", sessionId: third };
-  }
-  if (segments.length === 2 && first === "sessions" && second !== undefined && second.length > 0) {
-    return { kind: "session", sessionId: second };
-  }
-  if (
-    segments.length === 3 &&
-    first === "sessions" &&
-    second !== undefined &&
-    second.length > 0
-  ) {
-    if (third === "messages") {
-      return { kind: "messages", sessionId: second };
-    }
-    if (third === "cancel") {
-      return { kind: "cancel", sessionId: second };
-    }
-    if (third === "events") {
-      return { kind: "events", sessionId: second };
-    }
-  }
-  return { kind: "unknown" };
-}
-
-async function readJsonObjectBody(
+/**
+ * Reads the request body as a JSON object, with the hand-rolled
+ * handler's exact failure messages. Used where Elysia schema
+ * validation cannot express the contract (empty body allowed on
+ * session creation).
+ */
+export async function readJsonObjectBody(
   request: Request,
   options: { allowEmpty: boolean },
 ): Promise<Record<string, unknown>> {
@@ -411,374 +290,28 @@ async function readJsonObjectBody(
   return parsed;
 }
 
-function parseRequestUrl(request: Request): URL {
-  try {
-    return new URL(request.url);
-  } catch {
-    // Tolerate relative URLs from in-process doubles.
-    return new URL(request.url, "http://127.0.0.1");
-  }
-}
-
 /**
- * Creates the Session API request handler (0012): every route from the
- * V1-16 client contract, loopback `Host`/`Origin` checks, per-start
- * token auth, redacted request logging, and `ProtocolError` bodies for
- * every failure.
+ * Returns the decoded path segment at `index` (0 is the first segment
+ * after the leading slash), decoding `decodeURIComponent` exactly once
+ * over the raw segment. Elysia's own param decoding decodes `%20` but
+ * leaves `%2F` encoded, so ids containing an encoded slash are
+ * recovered here from the raw pathname. Malformed encodings are a
+ * 400; a missing/empty segment is a 404.
  */
-export function createSessionRequestHandler(
-  deps: SessionRequestHandlerDeps,
-): SessionRequestHandler {
-  if (typeof deps?.token !== "string" || deps.token.length === 0) {
-    throw new TypeError("createSessionRequestHandler requires a non-empty token");
+export function pathSegmentAt(pathname: string, index: number): string {
+  const rawSegments = pathname.split("/");
+  const segments = rawSegments.filter(
+    (segment, segmentIndex) => segmentIndex !== 0 || segment.length !== 0,
+  );
+  const raw = segments[index];
+  if (raw === undefined || raw.length === 0) {
+    throw new HttpRequestError(404, "not_found", "route not found");
   }
-  if (
-    deps.service === null ||
-    typeof deps.service !== "object" ||
-    typeof deps.service.createSession !== "function" ||
-    typeof deps.service.listSessions !== "function" ||
-    typeof deps.service.sendMessage !== "function" ||
-    typeof deps.service.cancelSession !== "function" ||
-    typeof deps.service.getSessionState !== "function"
-  ) {
-    throw new TypeError("createSessionRequestHandler requires a SessionService");
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw badRequest("malformed path encoding");
   }
-  const { service, token, webUi, admin } = deps;
-  const logger: (line: string) => void =
-    deps.logger ?? ((line: string): void => console.log(line));
-
-  const safeLog = (line: string): void => {
-    try {
-      logger(line);
-    } catch {
-      // A broken logger must not break request handling.
-    }
-  };
-
-  return async (
-    request: Request,
-    server?: SessionUpgradeServer,
-  ): Promise<Response | undefined> => {
-    let status = 500;
-    let response: Response | undefined;
-    try {
-      const url = parseRequestUrl(request);
-      const route = parseRoute(url.pathname);
-      const method = request.method.toUpperCase();
-
-      if (!hostIsLoopback(request, url)) {
-        throw forbidden("Host header is not a loopback host");
-      }
-      if (!originIsLoopback(request)) {
-        throw forbidden("Origin header is not a loopback origin");
-      }
-
-      // The WebUI page/bundle skip Bearer auth: browsers cannot set the
-      // header on a navigation, the Host/Origin loopback checks above
-      // still apply, the bundle carries no secret, and the page is
-      // handed the token by injection (same-user local trust boundary
-      // as the 0600 state file). API routes always require the token.
-      const isWebUiRoute =
-        route.kind === "webui-page" ||
-        route.kind === "webui-bundle" ||
-        route.kind === "favicon";
-      const authorized =
-        isWebUiRoute ||
-        (route.kind === "events"
-          ? tokenMatches(url.searchParams.get("token"), token) ||
-            tokenMatches(bearerToken(request), token)
-          : tokenMatches(bearerToken(request), token));
-      if (!authorized) {
-        throw unauthorized();
-      }
-
-      switch (route.kind) {
-        case "sessions": {
-          if (method === "POST") {
-            const body = await readJsonObjectBody(request, { allowEmpty: true });
-            const title: unknown = body["title"];
-            if (title !== undefined && typeof title !== "string") {
-              throw badRequest("title must be a string");
-            }
-            const result = await service.createSession(
-              title !== undefined ? { title } : {},
-            );
-            response = jsonResponse(result);
-            status = 200;
-          } else if (method === "GET") {
-            response = jsonResponse(await service.listSessions());
-            status = 200;
-          } else {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for /sessions`,
-            );
-          }
-          break;
-        }
-        case "session": {
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = jsonResponse(
-            await service.getSessionState(requiredSessionId(route)),
-          );
-          status = 200;
-          break;
-        }
-        case "messages": {
-          if (method !== "POST") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          const body = await readJsonObjectBody(request, { allowEmpty: false });
-          const content: unknown = body["content"];
-          if (typeof content !== "string") {
-            throw badRequest("content must be a string");
-          }
-          const memoryScope = parseMemoryScope(body["memoryScope"]);
-          // SessionService.sendMessage awaits the whole run; that is the
-          // current contract (events still stream over WebSocket meanwhile).
-          response = jsonResponse(
-            await service.sendMessage(
-              requiredSessionId(route),
-              { content },
-              memoryScope !== undefined ? { memoryScope } : undefined,
-            ),
-          );
-          status = 200;
-          break;
-        }
-        case "cancel": {
-          if (method !== "POST") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = jsonResponse(
-            await service.cancelSession(requiredSessionId(route)),
-          );
-          status = 200;
-          break;
-        }
-        case "events": {
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          const sessionId = requiredSessionId(route);
-          // Verify existence (404 JSON) before attempting the upgrade.
-          await service.getSessionState(sessionId);
-          if (server === undefined) {
-            throw new HttpRequestError(
-              500,
-              "internal",
-              "websocket upgrade is unavailable",
-            );
-          }
-          const replay = url.searchParams.get("replay") === "1";
-          const upgraded = server.upgrade(request, { data: { sessionId, replay } });
-          if (!upgraded) {
-            throw new HttpRequestError(
-              500,
-              "internal",
-              "websocket upgrade was refused",
-            );
-          }
-          response = undefined;
-          status = 101;
-          break;
-        }
-        case "admin-settings": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          if (method === "GET") {
-            response = jsonResponse(await admin.getSettings());
-            status = 200;
-          } else if (method === "PUT") {
-            const body = await readJsonObjectBody(request, { allowEmpty: false });
-            response = jsonResponse({ settings: await admin.saveSettings(body) });
-            status = 200;
-          } else {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          break;
-        }
-        case "admin-models": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = jsonResponse(await admin.listModels());
-          status = 200;
-          break;
-        }
-        case "admin-model": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          const modelId = requiredSessionId(route);
-          if (method === "PUT") {
-            const body = await readJsonObjectBody(request, { allowEmpty: false });
-            const bodyId: unknown = body["id"];
-            if (bodyId !== undefined && bodyId !== modelId) {
-              throw badRequest("model id in body does not match the path");
-            }
-            response = jsonResponse(await admin.upsertModel({ ...body, id: modelId }));
-            status = 200;
-          } else if (method === "DELETE") {
-            response = jsonResponse({ deleted: await admin.deleteModel(modelId) });
-            status = 200;
-          } else {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          break;
-        }
-        case "admin-memory": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = jsonResponse({
-            memories: await admin.listMemory(parseMemoryScopeQuery(url)),
-          });
-          status = 200;
-          break;
-        }
-        case "admin-memory-md": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = new Response(
-            await admin.exportMemoryMarkdown(parseMemoryScopeQuery(url)),
-            {
-              headers: {
-                "content-type": "text/markdown; charset=utf-8",
-                "cache-control": "no-store",
-              },
-            },
-          );
-          status = 200;
-          break;
-        }
-        case "admin-memory-item": {
-          if (admin === undefined) {
-            throw new HttpRequestError(404, "not_found", "model admin is not available");
-          }
-          if (method !== "DELETE") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          response = jsonResponse({
-            deleted: await admin.deleteMemory(requiredSessionId(route)),
-          });
-          status = 200;
-          break;
-        }
-        case "favicon": {
-          response = new Response(null, { status: 204 });
-          status = 204;
-          break;
-        }
-        case "webui-page": {
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          if (webUi === undefined) {
-            throw new HttpRequestError(404, "not_found", "WebUI is not available");
-          }
-          response = new Response(renderWebUiHtml(webUi, token), {
-            headers: {
-              "content-type": "text/html; charset=utf-8",
-              "cache-control": "no-store",
-              "content-security-policy":
-                "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'",
-            },
-          });
-          status = 200;
-          break;
-        }
-        case "webui-bundle": {
-          if (method !== "GET") {
-            throw new HttpRequestError(
-              405,
-              "method_not_allowed",
-              `method ${method} is not allowed for this route`,
-            );
-          }
-          if (webUi === undefined) {
-            throw new HttpRequestError(404, "not_found", "WebUI is not available");
-          }
-          response = new Response(webUi.javascript, {
-            headers: {
-              "content-type": "text/javascript; charset=utf-8",
-              "cache-control": "no-store",
-            },
-          });
-          status = 200;
-          break;
-        }
-        default: {
-          throw new HttpRequestError(404, "not_found", "route not found");
-        }
-      }
-    } catch (error) {
-      const mapping = toProtocolError(error);
-      status = mapping.status;
-      response = protocolErrorResponse(mapping);
-    }
-
-    safeLog(`${request.method} ${redactRequestPath(request.url)} ${status}`);
-    return response;
-  };
 }
 
 const MEMORY_SCOPE_KINDS: ReadonlySet<string> = new Set([
@@ -794,7 +327,7 @@ function isMemoryScopeKind(value: string): value is MemoryScope["kind"] {
 }
 
 /** Validate an optional wire memory scope; undefined when absent. */
-function parseMemoryScope(value: unknown): MemoryScope | undefined {
+export function parseMemoryScope(value: unknown): MemoryScope | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -817,7 +350,7 @@ function parseMemoryScope(value: unknown): MemoryScope | undefined {
 }
 
 /** Optional `?scopeKind=&scopeId=` filter shared by the memory admin routes. */
-function parseMemoryScopeQuery(url: URL): MemoryScope | undefined {
+export function parseMemoryScopeQuery(url: URL): MemoryScope | undefined {
   const kind = url.searchParams.get("scopeKind");
   const id = url.searchParams.get("scopeId");
   if (kind === null && id === null) {
@@ -829,11 +362,4 @@ function parseMemoryScopeQuery(url: URL): MemoryScope | undefined {
     );
   }
   return { kind, id: id.trim() };
-}
-
-function requiredSessionId(route: ParsedRoute): string {
-  if (route.sessionId === undefined || route.sessionId.length === 0) {
-    throw new HttpRequestError(404, "not_found", "route not found");
-  }
-  return route.sessionId;
 }

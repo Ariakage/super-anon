@@ -18,7 +18,7 @@ import {
 import type { SessionRunner } from "../src/runtime/router/types.ts";
 import {
   ServerAlreadyRunningError,
-  createSessionRequestHandler,
+  createSessionApp,
   parseServeArgs,
   redactRequestPath,
   runServe,
@@ -45,18 +45,19 @@ function makeHandler(
   runner: SessionRunner = stubRunner,
 ): {
   service: SessionService;
-  handler: ReturnType<typeof createSessionRequestHandler>;
+  handler: (request: Request) => Promise<Response>;
   logs: string[];
 } {
   const service = new SessionService({ runner });
   const logs: string[] = [];
-  const handler = createSessionRequestHandler({
+  const app = createSessionApp({
     service,
     token: TOKEN,
     logger: (line) => {
       logs.push(line);
     },
   });
+  const handler = (request: Request): Promise<Response> => app.handle(request);
   return { service, handler, logs };
 }
 
@@ -79,22 +80,6 @@ async function expectProtocolError(
   expect(body).toEqual({
     error: { code, message: expect.any(String) as string },
   });
-}
-
-interface UpgradeCall {
-  url: string;
-  options: { data?: unknown } | undefined;
-}
-
-function fakeUpgradeServer(calls: UpgradeCall[]): {
-  upgrade(request: Request, options?: { data?: unknown }): boolean;
-} {
-  return {
-    upgrade(request: Request, options?: { data?: unknown }): boolean {
-      calls.push({ url: request.url, options });
-      return true;
-    },
-  };
 }
 
 function makeTempState(): { dir: string; stateFilePath: string } {
@@ -170,7 +155,7 @@ describe("tokenMatches", () => {
   });
 });
 
-describe("createSessionRequestHandler security checks", () => {
+describe("createSessionApp security checks", () => {
   test("missing bearer token is 401 unauthorized", async () => {
     const { handler } = makeHandler();
     const response = await handler(new Request(`${BASE}/sessions`));
@@ -190,13 +175,10 @@ describe("createSessionRequestHandler security checks", () => {
   test("wrong token on the events route is 401", async () => {
     const { handler, service } = makeHandler();
     const { session } = await service.createSession();
-    const calls: UpgradeCall[] = [];
     const response = await handler(
       new Request(`${BASE}/sessions/${session.id}/events?token=wrong`),
-      fakeUpgradeServer(calls),
     );
     await expectProtocolError(response, 401, "unauthorized");
-    expect(calls).toHaveLength(0);
   });
 
   test("non-loopback Host header is 403 forbidden", async () => {
@@ -250,7 +232,7 @@ describe("createSessionRequestHandler security checks", () => {
   });
 });
 
-describe("createSessionRequestHandler routing", () => {
+describe("createSessionApp routing", () => {
   test("unknown route is 404 not_found", async () => {
     const { handler } = makeHandler();
     const response = await handler(authedRequest("/no-such-route"));
@@ -536,41 +518,34 @@ describe("createSessionRequestHandler routing", () => {
   });
 });
 
-describe("createSessionRequestHandler websocket upgrade", () => {
-  test("known session upgrades with sessionId data and returns undefined", async () => {
+describe("createSessionApp websocket events route (non-upgrade requests)", () => {
+  // Real upgrades are covered by the loopback integration tests below;
+  // a plain HTTP GET never matches the .ws route in Elysia, so these
+  // assert the guard/matcher behavior for non-upgrade requests.
+  test("wrong token is 401 before any upgrade attempt", async () => {
     const { handler, service } = makeHandler();
     const { session } = await service.createSession();
-    const calls: UpgradeCall[] = [];
-    const result = await handler(
+    const response = await handler(
+      new Request(`${BASE}/sessions/${session.id}/events?token=wrong`),
+    );
+    await expectProtocolError(response, 401, "unauthorized");
+  });
+
+  test("known session without upgrade headers is 404 not_found", async () => {
+    const { handler, service } = makeHandler();
+    const { session } = await service.createSession();
+    const response = await handler(
       new Request(`${BASE}/sessions/${session.id}/events?token=${TOKEN}`),
-      fakeUpgradeServer(calls),
     );
-    expect(result).toBeUndefined();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.options).toEqual({ data: { sessionId: session.id, replay: false } });
+    await expectProtocolError(response, 404, "not_found");
   });
 
-  test("replay=1 in the query is carried into the upgrade data", async () => {
-    const { handler, service } = makeHandler();
-    const { session } = await service.createSession();
-    const calls: UpgradeCall[] = [];
-    const result = await handler(
-      new Request(`${BASE}/sessions/${session.id}/events?token=${TOKEN}&replay=1`),
-      fakeUpgradeServer(calls),
-    );
-    expect(result).toBeUndefined();
-    expect(calls[0]?.options).toEqual({ data: { sessionId: session.id, replay: true } });
-  });
-
-  test("unknown session is 404 session_not_found before any upgrade", async () => {
+  test("unknown session without upgrade headers is 404 not_found", async () => {
     const { handler } = makeHandler();
-    const calls: UpgradeCall[] = [];
     const response = await handler(
       new Request(`${BASE}/sessions/missing/events?token=${TOKEN}`),
-      fakeUpgradeServer(calls),
     );
-    await expectProtocolError(response, 404, "session_not_found");
-    expect(calls).toHaveLength(0);
+    await expectProtocolError(response, 404, "not_found");
   });
 });
 
@@ -579,15 +554,11 @@ describe("request logging redaction", () => {
     const { handler, service, logs } = makeHandler();
     const { session } = await service.createSession();
 
-    const calls: UpgradeCall[] = [];
-    const upgraded = await handler(
+    await handler(
       new Request(
         `${BASE}/sessions/${session.id}/events?token=${TOKEN}&extra=1`,
       ),
-      fakeUpgradeServer(calls),
     );
-    expect(upgraded).toBeUndefined();
-
     await handler(authedRequest(`/sessions?token=${TOKEN}&foo=bar`));
     await handler(new Request(`${BASE}/sessions`));
 
@@ -598,7 +569,6 @@ describe("request logging redaction", () => {
       expect(line).not.toContain("token=");
       expect(line).toMatch(/^[A-Z]+ \/[^ ]* \d{3}$/);
     }
-    expect(logs[0]).toBe(`GET /sessions/${session.id}/events 101`);
   });
 });
 
@@ -661,7 +631,7 @@ describe("startSessionServer integration (loopback port 0)", () => {
 
   test("WebSocket receives ProtocolEvents published during a send", async () => {
     const { dir, stateFilePath } = makeTempState();
-    const { server } = await startTestServer(stateFilePath);
+    const { server, logs } = await startTestServer(stateFilePath);
     let socket: WebSocket | undefined;
     try {
       const createdResponse = await fetch(`${server.url}/sessions`, {
@@ -741,6 +711,7 @@ describe("startSessionServer integration (loopback port 0)", () => {
       } else {
         throw new Error("expected assistant.completed as second websocket event");
       }
+      expect(logs).toContain(`GET /sessions/${sessionId}/events 101`);
     } finally {
       socket?.close();
       await server.stop();
@@ -773,6 +744,122 @@ describe("startSessionServer integration (loopback port 0)", () => {
 
       socket = new WebSocket(
         `${server.url.replace("http://", "ws://")}/sessions/${sessionId}/events?token=wrong-token`,
+      );
+      const opened = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          resolve(false);
+        }, 3000);
+        socket?.addEventListener("open", () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+        socket?.addEventListener("error", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        socket?.addEventListener("close", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+      });
+      expect(opened).toBe(false);
+    } finally {
+      socket?.close();
+      await server.stop();
+      cleanupDir(dir);
+    }
+  });
+
+  test("WebSocket with replay=1 replays stored events after connect", async () => {
+    const { dir, stateFilePath } = makeTempState();
+    const { server } = await startTestServer(stateFilePath);
+    let socket: WebSocket | undefined;
+    try {
+      const createdResponse = await fetch(`${server.url}/sessions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      });
+      const createdBody: unknown = await createdResponse.json();
+      if (
+        typeof createdBody !== "object" ||
+        createdBody === null ||
+        !("session" in createdBody)
+      ) {
+        throw new Error("expected a session in create response");
+      }
+      const sessionId = (createdBody as { session: { id: string } }).session.id;
+
+      const sentResponse = await fetch(
+        `${server.url}/sessions/${sessionId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${TOKEN}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ content: "replay please" }),
+        },
+      );
+      expect(sentResponse.status).toBe(200);
+      await sentResponse.json();
+
+      const rawMessages: string[] = [];
+      socket = new WebSocket(
+        `${server.url.replace("http://", "ws://")}/sessions/${sessionId}/events?token=${TOKEN}&replay=1`,
+      );
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") {
+          rawMessages.push(event.data);
+        }
+      });
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => {
+            reject(new Error("websocket did not open in time"));
+          },
+          3000,
+        );
+        socket?.addEventListener("open", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        socket?.addEventListener("error", () => {
+          clearTimeout(timer);
+          reject(new Error("websocket errored before opening"));
+        });
+      });
+
+      await waitFor(
+        () => rawMessages.length >= 3,
+        "three replayed websocket events",
+      );
+      const events: unknown[] = rawMessages.map((raw) => JSON.parse(raw) as unknown);
+      for (const event of events) {
+        expect(isProtocolEvent(event)).toBe(true);
+      }
+      expect(events.map((event) => (event as ProtocolEvent).type)).toEqual([
+        "session.created",
+        "assistant.delta",
+        "assistant.completed",
+      ]);
+    } finally {
+      socket?.close();
+      await server.stop();
+      cleanupDir(dir);
+    }
+  });
+
+  test("WebSocket for an unknown session never opens", async () => {
+    const { dir, stateFilePath } = makeTempState();
+    const { server } = await startTestServer(stateFilePath);
+    let socket: WebSocket | undefined;
+    try {
+      socket = new WebSocket(
+        `${server.url.replace("http://", "ws://")}/sessions/missing/events?token=${TOKEN}`,
       );
       const opened = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => {
@@ -1065,12 +1152,13 @@ describe("model admin routes", () => {
       deleteMemory: async (id: string) => id === "mem1",
       exportMemoryMarkdown: async () => "# Long-term memory\n\n- Aurora launch moved to Friday\n",
     };
-    const handler = createSessionRequestHandler({
+    const app = createSessionApp({
       service,
       token: TOKEN,
       logger: () => {},
       admin,
     });
+    const handler = (request: Request): Promise<Response> => app.handle(request);
     return { handler };
   }
 
@@ -1166,7 +1254,8 @@ describe("model admin routes", () => {
     const service = new SessionService({
       runner: async () => ({ status: "completed", text: "hi", turns: 1, toolCalls: 0 }),
     });
-    const handler = createSessionRequestHandler({ service, token: TOKEN, logger: () => {} });
+    const app = createSessionApp({ service, token: TOKEN, logger: () => {} });
+    const handler = (request: Request): Promise<Response> => app.handle(request);
     const res = await handler(authed("/admin/settings"));
     expect(res?.status).toBe(404);
   });

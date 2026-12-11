@@ -1,23 +1,20 @@
 import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ProtocolEvent } from "../protocol/index.ts";
 import { SessionService } from "../runtime/router/session-service.ts";
 import type { SessionRunner } from "../runtime/router/types.ts";
 import { loadAnonSettings } from "../runtime/settings/store.ts";
 import { SessionWatchdog } from "../runtime/watchdog.ts";
+import { createSessionApp } from "./app.ts";
 import {
   createDefaultComposition,
   type ModelAdminApi,
 } from "./composition.ts";
 import { loadWebUiAssets, type WebUiAssets } from "./webui.ts";
-import {
-  ServerAlreadyRunningError,
-  createSessionRequestHandler,
-} from "./http.ts";
+import { ServerAlreadyRunningError } from "./http.ts";
 
 /**
- * Binds the Session API handler from `./http.ts` with `Bun.serve` under
+ * Binds the Elysia app from `./app.ts` with `Bun.serve` under
  * the 0012 security rules: `127.0.0.1` only, a random per-start token,
  * and a single instance per user tracked by a user-only (`0600`) state
  * file carrying pid/port/token for same-user local discovery. The token
@@ -62,11 +59,6 @@ Options:
   --port <port>  Port to listen on (0 selects an ephemeral port)
   --help, -h     Show this help
 `;
-
-interface WebSocketData {
-  sessionId: string;
-  replay?: boolean;
-}
 
 /** Generates a per-start token: 32 random bytes, hex-encoded. */
 export function generateToken(): string {
@@ -260,59 +252,28 @@ export async function startSessionServer(
     options.webUi === false
       ? undefined
       : (options.webUi ?? (await loadWebUiAssets()));
-  const handler = createSessionRequestHandler({
+  const app = createSessionApp({
     service,
     token,
     logger,
     ...(webUi !== undefined ? { webUi } : {}),
     ...(admin !== undefined ? { admin } : {}),
   });
-  const subscriptions = new WeakMap<object, () => void>();
 
-  const server = Bun.serve<WebSocketData>({
-    hostname,
-    port: requestedPort,
-    fetch: (request, bunServer) => handler(request, bunServer),
-    websocket: {
-      open(ws) {
-        const { sessionId, replay } = ws.data;
-        let unsubscribe: () => void;
-        try {
-          unsubscribe = service.subscribe(
-            sessionId,
-            (event: ProtocolEvent) => {
-              try {
-                ws.send(JSON.stringify(event));
-              } catch {
-                // One dead socket must not break publishing.
-              }
-            },
-            replay === true ? { replay: true } : undefined,
-          );
-        } catch {
-          try {
-            ws.close();
-          } catch {
-            // Nothing else to do for an already-broken socket.
-          }
-          return;
-        }
-        subscriptions.set(ws, unsubscribe);
-      },
-      close(ws) {
-        const unsubscribe = subscriptions.get(ws);
-        if (unsubscribe !== undefined) {
-          subscriptions.delete(ws);
-          unsubscribe();
-        }
-      },
-    },
-  });
+  // Elysia's Bun integration: `listen` binds `Bun.serve` with
+  // `fetch: app.fetch` and the `elysia/ws` dispatch handler that
+  // forwards socket callbacks to the `.ws()` route handlers (there is
+  // no `app.ws` handler property to pass to a manual `Bun.serve`, and
+  // the bundled `elysia/ws` types predate this repo's `@types/bun`, so
+  // `listen` is the typed path). Port discovery and shutdown go
+  // through `app.server` / `app.stop(true)`, matching the previous
+  // Bun.serve lifecycle.
+  app.listen({ hostname, port: requestedPort });
 
-  const actualPort: unknown = server.port;
+  const actualPort: unknown = app.server?.port;
   if (typeof actualPort !== "number" || !Number.isInteger(actualPort)) {
     try {
-      await server.stop(true);
+      await app.stop(true);
     } catch {
       // Best-effort cleanup before reporting the bind failure.
     }
@@ -356,7 +317,7 @@ export async function startSessionServer(
     }
   } catch (error) {
     try {
-      await server.stop(true);
+      await app.stop(true);
     } catch {
       // Best-effort cleanup; the watchdog error is the reported failure.
     }
@@ -379,7 +340,7 @@ export async function startSessionServer(
     await chmod(stateFilePath, 0o600);
   } catch (error) {
     try {
-      await server.stop(true);
+      await app.stop(true);
     } catch {
       // Best-effort cleanup; the write error is the reported failure.
     }
@@ -398,7 +359,7 @@ export async function startSessionServer(
     await watchdog?.stop();
     await removeStateFileIfOurs(stateFilePath, process.pid, actualPort);
     try {
-      await server.stop(true);
+      await app.stop(true);
     } catch {
       // Stopping is best-effort and idempotent from the caller's view.
     }

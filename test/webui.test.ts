@@ -9,7 +9,8 @@ import {
 } from "../src/runtime/index.ts";
 import tailwind from "bun-plugin-tailwind";
 import {
-  createSessionRequestHandler,
+  createSessionApp,
+  loadWebUiAssets,
   startSessionServer,
   type RunningServer,
   type WebUiAssets,
@@ -27,8 +28,24 @@ const completeRunner: SessionRunner = async () => ({
 const fixtureAssets: WebUiAssets = {
   htmlTemplate:
     '<html><script type="application/json" id="anon-token">__ANON_TOKEN_JSON__</script><script type="module" src="/webui.js"></script></html>',
-  javascript: "console.log('webui-fixture');",
+  assets: {
+    "webui.js": {
+      content: "console.log('webui-fixture');",
+      contentType: "text/javascript",
+    },
+  },
 };
+
+function makeWebUiHandler(withAssets: boolean): (request: Request) => Promise<Response> {
+  const service = new SessionService({ runner: completeRunner });
+  const app = createSessionApp({
+    service,
+    token: "test-token",
+    logger: () => {},
+    ...(withAssets ? { webUi: fixtureAssets } : {}),
+  });
+  return (request: Request): Promise<Response> => app.handle(request);
+}
 
 function makeEvent(
   fields: Partial<ProtocolEvent> & { type: ProtocolEvent["type"] },
@@ -133,13 +150,7 @@ describe("WebUiState", () => {
 
 describe("WebUI page routes", () => {
   test("serves the page with injected token and the bundle without Bearer auth", async () => {
-    const service = new SessionService({ runner: completeRunner });
-    const handler = createSessionRequestHandler({
-      service,
-      token: "test-token",
-      webUi: fixtureAssets,
-      logger: () => {},
-    });
+    const handler = makeWebUiHandler(true);
 
     const page = await handler(new Request("http://127.0.0.1/"));
     expect(page?.status).toBe(200);
@@ -163,23 +174,13 @@ describe("WebUI page routes", () => {
   });
 
   test("page routes still enforce the loopback Host check and 404 without assets", async () => {
-    const service = new SessionService({ runner: completeRunner });
-    const handler = createSessionRequestHandler({
-      service,
-      token: "test-token",
-      webUi: fixtureAssets,
-      logger: () => {},
-    });
+    const handler = makeWebUiHandler(true);
     const badHost = await handler(
       new Request("http://127.0.0.1/", { headers: { host: "evil.example" } }),
     );
     expect(badHost?.status).toBe(403);
 
-    const noAssets = createSessionRequestHandler({
-      service,
-      token: "test-token",
-      logger: () => {},
-    });
+    const noAssets = makeWebUiHandler(false);
     const missing = await noAssets(new Request("http://127.0.0.1/"));
     expect(missing?.status).toBe(404);
   });
@@ -231,6 +232,16 @@ describe("WebUI page routes", () => {
     expect(javascript).toContain("New session");
     expect(javascript).toContain("Message the Router");
     expect(javascript.length).toBeGreaterThan(1000);
+
+    const assets = await loadWebUiAssets();
+    const jsAsset = Object.values(assets.assets).find(
+      (asset) => asset.contentType === "text/javascript",
+    );
+    expect(jsAsset?.content).toContain("no sessions");
+    const cssAsset = Object.values(assets.assets).find(
+      (asset) => asset.contentType === "text/css",
+    );
+    expect(cssAsset?.content).toContain(".bg-neutral-950");
   });
 
   test("a real server serves the page and bundle and still guards the API", async () => {

@@ -6,4 +6,5 @@
 export * from "./composition.ts";
 export * from "./webui.ts";
 export * from "./http.ts";
+export * from "./app.ts";
 export * from "./serve.ts";
