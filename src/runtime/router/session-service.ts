@@ -1,0 +1,257 @@
+import type {
+  CancelSessionResponse,
+  CreateSessionRequest,
+  CreateSessionResponse,
+  GetSessionStateResponse,
+  ListSessionsResponse,
+  ProtocolEvent,
+  RouterDecision,
+  SendMessageRequest,
+  SendMessageResponse,
+  Session,
+} from "../../protocol/index.ts";
+import type {
+  RouterEventInput,
+  SessionRunner,
+} from "./types.ts";
+
+/** Raised when an operation names a session that does not exist. */
+export class SessionNotFoundError extends Error {
+  readonly sessionId: string;
+
+  constructor(sessionId: string) {
+    super(`Unknown session: "${sessionId}"`);
+    this.name = "SessionNotFoundError";
+    this.sessionId = sessionId;
+  }
+}
+
+/** Raised when a message is sent to a session with a run in progress. */
+export class SessionBusyError extends Error {
+  readonly sessionId: string;
+
+  constructor(sessionId: string) {
+    super(`Session "${sessionId}" is busy`);
+    this.name = "SessionBusyError";
+    this.sessionId = sessionId;
+  }
+}
+
+export interface SessionServiceDeps {
+  runner: SessionRunner;
+  now?: () => Date;
+  idFactory?: () => string;
+}
+
+export type SessionEventHandler = (event: ProtocolEvent) => void;
+
+interface StoredSession {
+  session: Session;
+  events: ProtocolEvent[];
+  subscribers: Set<SessionEventHandler>;
+  nextSequence: number;
+  busy: boolean;
+  controller: AbortController | null;
+}
+
+type PublishPayload =
+  | { type: "session.created"; title?: string }
+  | { type: "assistant.delta"; text: string }
+  | { type: "assistant.completed"; text: string; finishReason?: string }
+  | { type: "router.decision"; decision: RouterDecision };
+
+/**
+ * The in-process Session API (0011): sessions, one active run at a
+ * time per session, cancellation, and a per-session event log with
+ * subscriptions. Runner output reaches subscribers only as events;
+ * `sendMessage` settles once the run ends, whatever its status.
+ */
+export class SessionService {
+  readonly #runner: SessionRunner;
+  readonly #now: () => Date;
+  readonly #idFactory: () => string;
+  readonly #sessions = new Map<string, StoredSession>();
+
+  constructor(deps: SessionServiceDeps) {
+    if (typeof deps.runner !== "function") {
+      throw new TypeError("SessionService runner must be a function");
+    }
+    this.#runner = deps.runner;
+    this.#now = deps.now ?? (() => new Date());
+    this.#idFactory = deps.idFactory ?? (() => crypto.randomUUID());
+  }
+
+  async createSession(
+    request?: CreateSessionRequest,
+  ): Promise<CreateSessionResponse> {
+    const timestamp = this.#now().toISOString();
+    const session: Session = {
+      id: this.#idFactory(),
+      ...(request?.title !== undefined ? { title: request.title } : {}),
+      status: "active",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const record: StoredSession = {
+      session,
+      events: [],
+      subscribers: new Set(),
+      nextSequence: 0,
+      busy: false,
+      controller: null,
+    };
+    this.#sessions.set(session.id, record);
+    this.#publish(
+      record,
+      session.title !== undefined
+        ? { type: "session.created", title: session.title }
+        : { type: "session.created" },
+    );
+    return { session: { ...record.session } };
+  }
+
+  async listSessions(): Promise<ListSessionsResponse> {
+    return {
+      sessions: [...this.#sessions.values()].map((record) => ({ ...record.session })),
+    };
+  }
+
+  async sendMessage(
+    sessionId: string,
+    request: SendMessageRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<SendMessageResponse> {
+    const record = this.#requireSession(sessionId);
+    if (record.busy) {
+      throw new SessionBusyError(sessionId);
+    }
+
+    const controller = new AbortController();
+    const onCallerAbort = (): void => {
+      controller.abort();
+    };
+    const callerSignal = options?.signal;
+    if (callerSignal !== undefined) {
+      if (callerSignal.aborted) {
+        controller.abort();
+      } else {
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+
+    record.busy = true;
+    record.controller = controller;
+    try {
+      await this.#runner({
+        sessionId,
+        userText: request.content,
+        signal: controller.signal,
+        sink: {
+          publish: (event: RouterEventInput): void => {
+            this.#publish(record, event);
+          },
+        },
+      });
+      return { sessionId };
+    } finally {
+      record.busy = false;
+      record.controller = null;
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    }
+  }
+
+  async cancelSession(sessionId: string): Promise<CancelSessionResponse> {
+    const record = this.#requireSession(sessionId);
+    if (record.controller !== null) {
+      record.controller.abort();
+      return { sessionId, cancelled: true };
+    }
+    return { sessionId, cancelled: false };
+  }
+
+  async getSessionState(sessionId: string): Promise<GetSessionStateResponse> {
+    const record = this.#requireSession(sessionId);
+    return {
+      session: { ...record.session },
+      busy: record.busy,
+      activeWorkItemIds: [],
+    };
+  }
+
+  subscribe(
+    sessionId: string,
+    handler: SessionEventHandler,
+    options?: { replay?: boolean },
+  ): () => void {
+    const record = this.#requireSession(sessionId);
+    if (options?.replay === true) {
+      for (const event of [...record.events]) {
+        try {
+          handler(event);
+        } catch {
+          // Isolate a throwing subscriber from replay and publishing.
+        }
+      }
+    }
+    record.subscribers.add(handler);
+    return () => {
+      record.subscribers.delete(handler);
+    };
+  }
+
+  #requireSession(sessionId: string): StoredSession {
+    const record = this.#sessions.get(sessionId);
+    if (record === undefined) {
+      throw new SessionNotFoundError(sessionId);
+    }
+    return record;
+  }
+
+  #publish(record: StoredSession, payload: PublishPayload): void {
+    const timestamp = this.#now().toISOString();
+    const envelope = {
+      eventId: this.#idFactory(),
+      sessionId: record.session.id,
+      sequence: record.nextSequence,
+      timestamp,
+    };
+    record.nextSequence += 1;
+
+    let event: ProtocolEvent;
+    switch (payload.type) {
+      case "session.created":
+        event = {
+          ...envelope,
+          type: "session.created",
+          ...(payload.title !== undefined ? { title: payload.title } : {}),
+        };
+        break;
+      case "assistant.delta":
+        event = { ...envelope, type: "assistant.delta", text: payload.text };
+        break;
+      case "assistant.completed":
+        event = {
+          ...envelope,
+          type: "assistant.completed",
+          text: payload.text,
+          ...(payload.finishReason !== undefined
+            ? { finishReason: payload.finishReason }
+            : {}),
+        };
+        break;
+      case "router.decision":
+        event = { ...envelope, type: "router.decision", decision: payload.decision };
+        break;
+    }
+
+    record.session.updatedAt = timestamp;
+    record.events.push(event);
+    for (const handler of [...record.subscribers]) {
+      try {
+        handler(event);
+      } catch {
+        // One throwing subscriber must not break publishing or others.
+      }
+    }
+  }
+}
