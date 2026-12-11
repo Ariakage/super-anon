@@ -113,6 +113,10 @@ export function createAcpWorkerRunner(deps: AcpWorkerDeps): WorkerRunner {
           stdin: "pipe",
           stdout: "pipe",
           stderr: "inherit",
+          // Own process group, so cleanup can signal the whole tree:
+          // harness shims spawn grandchildren (e.g. codex app-server)
+          // that would otherwise survive as orphans.
+          detached: true,
           ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
         });
       } catch (error) {
@@ -328,15 +332,25 @@ export function createAcpWorkerRunner(deps: AcpWorkerDeps): WorkerRunner {
         };
       };
 
+      const signalTree = (signal: "SIGTERM" | "SIGKILL"): void => {
+        try {
+          process.kill(-proc.pid, signal);
+          return;
+        } catch {
+          // Not a group leader or already gone: signal the child only.
+        }
+        try {
+          proc.kill(signal);
+        } catch {
+          // Process may already be gone.
+        }
+      };
+
       const terminate = async (): Promise<void> => {
         if (exitCode !== undefined) {
           return;
         }
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // Process may already be gone.
-        }
+        signalTree("SIGTERM");
         const exitedInGrace = await Promise.race([
           exited.then(() => true),
           new Promise<boolean>((resolve) => {
@@ -344,11 +358,7 @@ export function createAcpWorkerRunner(deps: AcpWorkerDeps): WorkerRunner {
           }),
         ]);
         if (!exitedInGrace) {
-          try {
-            proc.kill("SIGKILL");
-          } catch {
-            // Process may already be gone.
-          }
+          signalTree("SIGKILL");
           await exited.catch(() => undefined);
         }
       };
