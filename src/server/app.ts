@@ -337,7 +337,7 @@ export function createSessionApp(deps: SessionAppDeps) {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'",
       },
     });
   };
