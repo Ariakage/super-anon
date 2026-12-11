@@ -1,7 +1,7 @@
 /**
- * Starts the resident local service behind `anon serve` (0012).
- * The service itself lands in V1-15.
+ * The resident local service behind `anon serve` (0012): HTTP handlers
+ * for the Session API (`./http.ts`) and the `Bun.serve` binding with
+ * single-instance state (`./serve.ts`).
  */
-export async function runServe(_args: readonly string[]): Promise<never> {
-  throw new Error("`anon serve` is not implemented yet (V1-15)");
-}
+export * from "./http.ts";
+export * from "./serve.ts";
