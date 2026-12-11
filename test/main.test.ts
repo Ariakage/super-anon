@@ -2,14 +2,26 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { main } from "../src/main.ts";
 
 describe("anon entry point", () => {
-  test("no arguments and --help print usage and succeed", async () => {
+  test("--help prints usage and succeeds", async () => {
     const log = spyOn(console, "log").mockImplementation(() => {});
     try {
-      await expect(main([])).resolves.toBe(0);
       await expect(main(["--help"])).resolves.toBe(0);
     } finally {
       log.mockRestore();
     }
+  });
+
+  test("no arguments opens the TUI", async () => {
+    let opened = false;
+    await expect(
+      main([], {
+        runTui: async () => {
+          opened = true;
+          return 0;
+        },
+      }),
+    ).resolves.toBe(0);
+    expect(opened).toBe(true);
   });
 
   test("serve is handed to src/server/ (its --help shows usage there)", async () => {
