@@ -284,6 +284,9 @@ type RouteKind =
   | "admin-settings"
   | "admin-models"
   | "admin-model"
+  | "admin-memory"
+  | "admin-memory-md"
+  | "admin-memory-item"
   | "unknown";
 
 interface ParsedRoute {
@@ -330,6 +333,21 @@ function parseRoute(pathname: string): ParsedRoute {
   }
   if (segments.length === 2 && first === "admin" && second === "settings") {
     return { kind: "admin-settings" };
+  }
+  if (segments.length === 2 && first === "admin" && second === "memory") {
+    return { kind: "admin-memory" };
+  }
+  if (segments.length === 2 && first === "admin" && second === "memory.md") {
+    return { kind: "admin-memory-md" };
+  }
+  if (
+    segments.length === 3 &&
+    first === "admin" &&
+    second === "memory" &&
+    third !== undefined &&
+    third.length > 0
+  ) {
+    return { kind: "admin-memory-item", sessionId: third };
   }
   if (segments.length === 2 && first === "admin" && second === "models") {
     return { kind: "admin-models" };
@@ -644,6 +662,63 @@ export function createSessionRequestHandler(
           }
           break;
         }
+        case "admin-memory": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          if (method !== "GET") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          response = jsonResponse({
+            memories: await admin.listMemory(parseMemoryScopeQuery(url)),
+          });
+          status = 200;
+          break;
+        }
+        case "admin-memory-md": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          if (method !== "GET") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          response = new Response(
+            await admin.exportMemoryMarkdown(parseMemoryScopeQuery(url)),
+            {
+              headers: {
+                "content-type": "text/markdown; charset=utf-8",
+                "cache-control": "no-store",
+              },
+            },
+          );
+          status = 200;
+          break;
+        }
+        case "admin-memory-item": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          if (method !== "DELETE") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          response = jsonResponse({
+            deleted: await admin.deleteMemory(requiredSessionId(route)),
+          });
+          status = 200;
+          break;
+        }
         case "favicon": {
           response = new Response(null, { status: 204 });
           status = 204;
@@ -736,6 +811,21 @@ function parseMemoryScope(value: unknown): MemoryScope | undefined {
   ) {
     throw badRequest(
       "memoryScope kind must be one of local, chat, user, session, shared and id non-empty",
+    );
+  }
+  return { kind, id: id.trim() };
+}
+
+/** Optional `?scopeKind=&scopeId=` filter shared by the memory admin routes. */
+function parseMemoryScopeQuery(url: URL): MemoryScope | undefined {
+  const kind = url.searchParams.get("scopeKind");
+  const id = url.searchParams.get("scopeId");
+  if (kind === null && id === null) {
+    return undefined;
+  }
+  if (kind === null || id === null || !isMemoryScopeKind(kind) || id.trim() === "") {
+    throw badRequest(
+      "scopeKind and scopeId must be provided together, with a valid kind and non-empty id",
     );
   }
   return { kind, id: id.trim() };

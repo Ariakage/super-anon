@@ -1050,6 +1050,20 @@ describe("model admin routes", () => {
         models = models.filter((m) => m.id !== id);
         return models.length < before;
       },
+      listMemory: async () => [
+        {
+          id: "mem1",
+          scopeKind: "chat",
+          scopeId: "lark:oc_1",
+          role: "user",
+          content: "Aurora launch moved to Friday",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:00:00.000Z",
+          accessCount: 0,
+        },
+      ] as never,
+      deleteMemory: async (id: string) => id === "mem1",
+      exportMemoryMarkdown: async () => "# Long-term memory\n\n- Aurora launch moved to Friday\n",
     };
     const handler = createSessionRequestHandler({
       service,
@@ -1125,6 +1139,27 @@ describe("model admin routes", () => {
     expect(await del?.json()).toEqual({ deleted: true });
     const delAgain = await handler(authed("/admin/models/m2", { method: "DELETE" }));
     expect(await delAgain?.json()).toEqual({ deleted: false });
+  });
+
+  test("memory list/export/delete routes", async () => {
+    const { handler } = makeAdminHandler();
+    const list = await handler(authed("/admin/memory"));
+    expect(list?.status).toBe(200);
+    const listBody = (await list?.json()) as { memories: { id: string }[] };
+    expect(listBody.memories[0]?.id).toBe("mem1");
+
+    const md = await handler(authed("/admin/memory.md"));
+    expect(md?.status).toBe(200);
+    expect(md?.headers.get("content-type")).toContain("text/markdown");
+    expect(await md?.text()).toContain("Aurora launch moved to Friday");
+
+    const scopedBad = await handler(authed("/admin/memory?scopeKind=chat"));
+    expect(scopedBad?.status).toBe(400);
+
+    const del = await handler(authed("/admin/memory/mem1", { method: "DELETE" }));
+    expect(await del?.json()).toEqual({ deleted: true });
+    const delMissing = await handler(authed("/admin/memory/nope", { method: "DELETE" }));
+    expect(await delMissing?.json()).toEqual({ deleted: false });
   });
 
   test("admin routes 404 when no admin is configured", async () => {
