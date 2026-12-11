@@ -89,6 +89,8 @@ export interface RouterDeps {
   };
   maxTurns?: number;
   modelTimeoutMs?: number;
+  /** Reasoning effort for Router model calls (from settings). */
+  effort?: import("../../protocol/index.ts").ReasoningEffort;
   summarizeContext?: ContextSummarizationOptions | false;
   memoryHooks?: MemoryHooks;
   onHookError?: (error: unknown) => void;

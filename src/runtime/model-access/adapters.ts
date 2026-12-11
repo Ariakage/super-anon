@@ -1,3 +1,4 @@
+import { REASONING_EFFORTS } from "../../protocol/index.ts";
 import { parseSseData } from "./sse.ts";
 import {
   ModelAccessError,
@@ -145,6 +146,17 @@ function prepare(endpoint: ModelEndpoint, request: ModelRequest): string {
     const value: unknown = request.temperature;
     if (typeof value !== "number" || !Number.isFinite(value)) {
       throw invalidRequest("request temperature must be a finite number");
+    }
+  }
+  if (request.effort !== undefined) {
+    const value: unknown = request.effort;
+    if (
+      typeof value !== "string" ||
+      !(REASONING_EFFORTS as readonly string[]).includes(value)
+    ) {
+      throw invalidRequest(
+        `request effort must be one of: ${REASONING_EFFORTS.join(", ")}`,
+      );
     }
   }
   return stripped;
@@ -471,6 +483,9 @@ export async function* streamOpenAiChat(
   if (request.temperature !== undefined) {
     body["temperature"] = request.temperature;
   }
+  if (request.effort !== undefined) {
+    body["reasoning_effort"] = request.effort;
+  }
 
   const response = await fetchSse(
     `${baseUrl}/chat/completions`,
@@ -629,6 +644,9 @@ export async function* streamOpenAiResponses(
   }
   if (request.temperature !== undefined) {
     body["temperature"] = request.temperature;
+  }
+  if (request.effort !== undefined) {
+    body["reasoning"] = { effort: request.effort };
   }
 
   const response = await fetchSse(
@@ -851,6 +869,9 @@ export async function* streamAnthropicMessages(
   if (request.temperature !== undefined) {
     body["temperature"] = request.temperature;
   }
+  if (request.effort !== undefined) {
+    body["output_config"] = { effort: request.effort };
+  }
 
   const response = await fetchSse(
     `${baseUrl}/v1/messages`,
@@ -1059,6 +1080,14 @@ export async function* streamGemini(
   }
   if (request.temperature !== undefined) {
     generationConfig["temperature"] = request.temperature;
+  }
+  if (request.effort !== undefined) {
+    generationConfig["thinkingConfig"] = {
+      thinkingLevel:
+        request.effort === "xhigh" || request.effort === "max"
+          ? "high"
+          : request.effort,
+    };
   }
   if (Object.keys(generationConfig).length > 0) {
     body["generationConfig"] = generationConfig;

@@ -1,4 +1,9 @@
-import type { ModelEntry, ModelRegistry } from "./types.ts";
+import {
+  REASONING_EFFORTS,
+  type ModelEntry,
+  type ModelRegistry,
+  type ReasoningEffort,
+} from "../../protocol/index.ts";
 
 /**
  * Raised when a model registry fails validation. Carries every issue
@@ -24,6 +29,8 @@ const ENTRY_KEYS: ReadonlySet<string> = new Set([
   "benchmarks",
   "cost",
   "latency",
+  "tags",
+  "effort",
 ]);
 
 const COST_KEYS = [
@@ -216,6 +223,46 @@ export function parseModelRegistry(input: unknown): ModelRegistry {
       }
     }
 
+    let tags: string[] | undefined;
+    if ("tags" in rawEntry) {
+      const rawTags: unknown = rawEntry["tags"];
+      if (!Array.isArray(rawTags)) {
+        issues.push(`${label}.tags must be an array of strings`);
+      } else {
+        tags = [];
+        const seenTags = new Set<string>();
+        for (let tagIndex = 0; tagIndex < rawTags.length; tagIndex += 1) {
+          const rawTag: unknown = rawTags[tagIndex];
+          if (typeof rawTag !== "string" || rawTag.trim() === "") {
+            issues.push(`${label}.tags[${tagIndex}] must be a non-empty string`);
+            continue;
+          }
+          const tag = rawTag.trim();
+          if (seenTags.has(tag)) {
+            issues.push(`${label}.tags duplicates "${tag}"`);
+            continue;
+          }
+          seenTags.add(tag);
+          tags.push(tag);
+        }
+      }
+    }
+
+    let effort: ReasoningEffort | undefined;
+    if ("effort" in rawEntry) {
+      const rawEffort: unknown = rawEntry["effort"];
+      if (
+        typeof rawEffort !== "string" ||
+        !(REASONING_EFFORTS as readonly string[]).includes(rawEffort)
+      ) {
+        issues.push(
+          `${label}.effort must be one of: ${REASONING_EFFORTS.join(", ")}`,
+        );
+      } else {
+        effort = rawEffort as ReasoningEffort;
+      }
+    }
+
     if (id !== undefined) {
       const entry: ModelEntry = { id };
       if (benchmarks !== undefined) {
@@ -226,6 +273,12 @@ export function parseModelRegistry(input: unknown): ModelRegistry {
       }
       if (latency !== undefined) {
         entry.latency = latency;
+      }
+      if (tags !== undefined) {
+        entry.tags = tags;
+      }
+      if (effort !== undefined) {
+        entry.effort = effort;
       }
       models.push(entry);
     }

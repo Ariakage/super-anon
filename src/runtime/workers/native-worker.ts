@@ -27,6 +27,8 @@ export interface NativeWorkerPromptParts {
 export interface NativeWorkerDeps {
   modelClient: ModelClient;
   resolveEndpoint(modelId: string): ModelEndpoint;
+  /** Reasoning effort for a model id (settings/registry resolution). */
+  resolveEffort?(modelId: string): import("../../protocol/index.ts").ReasoningEffort | undefined;
   toolRegistry?: ToolRegistry;
   maxTurns?: number;
   timeoutMs?: number;
@@ -212,9 +214,15 @@ export function createNativeWorkerRunner(deps: NativeWorkerDeps): WorkerRunner {
           const turnToolCalls: ModelToolCall[] = [];
 
           try {
+            const effort = deps.resolveEffort?.(modelId);
             const iterable = deps.modelClient.stream(
               endpoint,
-              { model: modelId, messages: history, tools: toolSpecs },
+              {
+                model: modelId,
+                messages: history,
+                tools: toolSpecs,
+                ...(effort !== undefined ? { effort } : {}),
+              },
               { signal },
             );
             const iterator = iterable[Symbol.asyncIterator]();

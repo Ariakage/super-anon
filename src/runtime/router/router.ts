@@ -216,7 +216,12 @@ export class RouterLoop {
       try {
         const stream = modelClient.stream(
           deps.endpoint,
-          { model: deps.model, messages: history, tools: toolSpecs },
+          {
+            model: deps.model,
+            messages: history,
+            tools: toolSpecs,
+            ...(deps.effort !== undefined ? { effort: deps.effort } : {}),
+          },
           {
             ...(signal !== undefined ? { signal } : {}),
             ...(deps.modelTimeoutMs !== undefined

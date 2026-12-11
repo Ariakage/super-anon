@@ -15,7 +15,9 @@
       "latency": {
         "timeToFirstTokenMs": 120,
         "outputTokensPerSecond": 180
-      }
+      },
+      "tags": ["fast", "small", "cheap"],
+      "effort": "low"
     },
     {
       "id": "example-balanced",
@@ -51,7 +53,9 @@
       "latency": {
         "timeToFirstTokenMs": 900,
         "outputTokensPerSecond": 42
-      }
+      },
+      "tags": ["deep", "reasoning"],
+      "effort": "high"
     }
   ]
 }

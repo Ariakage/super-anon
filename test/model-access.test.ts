@@ -649,6 +649,81 @@ describe("gemini adapter", () => {
   });
 });
 
+describe("effort mapping", () => {
+  const simpleRequest = {
+    model: "test-model",
+    messages: [{ role: "user", content: "hi" }] as const,
+  };
+
+  test("chat sends reasoning_effort, responses sends reasoning.effort", async () => {
+    const chat = capturingFetch(() => sseResponse(["[DONE]"]));
+    await collect(createHttpModelClient(chat.fetchFn), openAiChatEndpoint, {
+      ...simpleRequest,
+      effort: "high",
+    });
+    expect(bodyRecord(chat.calls[0] as CapturedCall)["reasoning_effort"]).toBe("high");
+
+    const responses = capturingFetch(() =>
+      sseResponse(
+        sseJson([
+          { type: "response.completed", response: { status: "completed" } },
+        ]),
+      ),
+    );
+    await collect(
+      createHttpModelClient(responses.fetchFn),
+      { baseUrl: "https://api.example.test/v1", apiKey: "k", protocol: "openai-responses" },
+      { ...simpleRequest, effort: "medium" },
+    );
+    expect(bodyRecord(responses.calls[0] as CapturedCall)["reasoning"]).toEqual({
+      effort: "medium",
+    });
+  });
+
+  test("anthropic sends output_config.effort, gemini maps max to high thinking level", async () => {
+    const anthropic = capturingFetch(() =>
+      sseResponse(sseJson([{ type: "message_stop" }])),
+    );
+    await collect(
+      createHttpModelClient(anthropic.fetchFn),
+      { baseUrl: "https://api.example.test", apiKey: "k", protocol: "anthropic-messages" },
+      { ...simpleRequest, effort: "low" },
+    );
+    expect(bodyRecord(anthropic.calls[0] as CapturedCall)["output_config"]).toEqual({
+      effort: "low",
+    });
+
+    const gemini = capturingFetch(() =>
+      sseResponse(
+        sseJson([{ candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }] }]),
+      ),
+    );
+    await collect(
+      createHttpModelClient(gemini.fetchFn),
+      { baseUrl: "https://api.example.test/v1beta", apiKey: "k", protocol: "gemini" },
+      { ...simpleRequest, effort: "max" },
+    );
+    const geminiBody = bodyRecord(gemini.calls[0] as CapturedCall);
+    expect(asRecord(geminiBody["generationConfig"])["thinkingConfig"]).toEqual({
+      thinkingLevel: "high",
+    });
+  });
+
+  test("invalid effort is rejected before fetch", async () => {
+    const { fetchFn, calls } = capturingFetch(() => sseResponse(["[DONE]"]));
+    const bad = {
+      model: "test-model",
+      messages: [{ role: "user", content: "hi" }],
+      effort: "turbo",
+    } as unknown as ModelRequest;
+    const error = await captureError(
+      collect(createHttpModelClient(fetchFn), openAiChatEndpoint, bad),
+    );
+    expectModelError(error, "invalid_request");
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("structured tool history mapping", () => {
   const history: ModelRequest["messages"] = [
     { role: "user", content: "weather?" },

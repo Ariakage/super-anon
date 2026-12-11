@@ -1,3 +1,7 @@
+import type { ReasoningEffort } from "../../protocol/index.ts";
+
+export type { ReasoningEffort } from "../../protocol/index.ts";
+
 /**
  * Shared types for the model access layer (0009): one streaming interface
  * over the four provider protocols, with generic endpoints and no vendor
@@ -53,6 +57,8 @@ export interface ModelRequest {
   tools?: readonly ToolSpec[];
   maxOutputTokens?: number;
   temperature?: number;
+  /** Reasoning effort, mapped per protocol by the adapters. */
+  effort?: ReasoningEffort;
 }
 
 export interface ModelUsage {
