@@ -270,6 +270,7 @@ type RouteKind =
   | "events"
   | "webui-page"
   | "webui-bundle"
+  | "favicon"
   | "unknown";
 
 interface ParsedRoute {
@@ -307,6 +308,9 @@ function parseRoute(pathname: string): ParsedRoute {
   }
   if (segments.length === 1 && first === "webui.js") {
     return { kind: "webui-bundle" };
+  }
+  if (segments.length === 1 && first === "favicon.ico") {
+    return { kind: "favicon" };
   }
   if (segments.length === 1 && first === "sessions") {
     return { kind: "sessions" };
@@ -429,7 +433,9 @@ export function createSessionRequestHandler(
       // handed the token by injection (same-user local trust boundary
       // as the 0600 state file). API routes always require the token.
       const isWebUiRoute =
-        route.kind === "webui-page" || route.kind === "webui-bundle";
+        route.kind === "webui-page" ||
+        route.kind === "webui-bundle" ||
+        route.kind === "favicon";
       const authorized =
         isWebUiRoute ||
         (route.kind === "events"
@@ -542,6 +548,11 @@ export function createSessionRequestHandler(
           }
           response = undefined;
           status = 101;
+          break;
+        }
+        case "favicon": {
+          response = new Response(null, { status: 204 });
+          status = 204;
           break;
         }
         case "webui-page": {
