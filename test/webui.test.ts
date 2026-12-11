@@ -7,15 +7,15 @@ import {
   SessionService,
   type SessionRunner,
 } from "../src/runtime/index.ts";
+import tailwind from "bun-plugin-tailwind";
 import {
   createSessionRequestHandler,
-  loadWebUiAssets,
   startSessionServer,
   type RunningServer,
   type WebUiAssets,
 } from "../src/server/index.ts";
 import { WebUiState, formatElapsed } from "../src/web/view.ts";
-import { parseTokenJson } from "../src/web/main.ts";
+import { parseTokenJson } from "../src/web/main.tsx";
 
 const completeRunner: SessionRunner = async () => ({
   status: "completed",
@@ -192,26 +192,59 @@ describe("WebUI page routes", () => {
     expect(parseTokenJson("123")).toBe("");
   });
 
-  test("real assets bundle from src/web", async () => {
-    const assets = await loadWebUiAssets();
-    expect(assets.htmlTemplate).toContain('id="transcript"');
-    expect(assets.htmlTemplate).toContain("__ANON_TOKEN_JSON__");
+  test("real src/web entry bundles via Bun HTML bundling + Tailwind", async () => {
+    // bun-plugin-tailwind's default export is the BunPlugin instance
+    // itself (not a factory), so it goes into `plugins` directly; the
+    // backend loader being migrated in parallel uses the same shape.
+    const result = await Bun.build({
+      entrypoints: [join(import.meta.dir, "..", "src", "web", "index.html")],
+      target: "browser",
+      plugins: [tailwind],
+    });
+    if (!result.success) {
+      throw new Error(
+        `WebUI HTML build failed: ${result.logs.map((log) => log.message).join("; ")}`,
+      );
+    }
+    const byExtension = async (extension: string): Promise<string> => {
+      const output = result.outputs.find((candidate) =>
+        candidate.path.endsWith(extension),
+      );
+      if (output === undefined) {
+        throw new Error(`WebUI build produced no ${extension} output`);
+      }
+      return output.text();
+    };
+    const html = await byExtension(".html");
+    expect(html).toContain('id="root"');
     // Token delivery uses a JSON data block, not an inline script
-    // (which the page's own CSP would block).
-    expect(assets.htmlTemplate).toContain('type="application/json" id="anon-token"');
-    expect(assets.htmlTemplate).not.toContain("<script>window.__ANON_TOKEN__");
-    expect(assets.javascript).toContain("no sessions");
-    expect(assets.javascript.length).toBeGreaterThan(1000);
+    // (which the page's own CSP would block), and the placeholder the
+    // server replaces per request survives bundling verbatim.
+    expect(html).toContain('type="application/json" id="anon-token"');
+    expect(html).toContain("__ANON_TOKEN_JSON__");
+    expect(html).not.toContain("<script>window.__ANON_TOKEN__");
+
+    const css = await byExtension(".css");
+    expect(css).toContain(".bg-neutral-950");
+
+    const javascript = await byExtension(".js");
+    expect(javascript).toContain("New session");
+    expect(javascript).toContain("Message the Router");
+    expect(javascript.length).toBeGreaterThan(1000);
   });
 
   test("a real server serves the page and bundle and still guards the API", async () => {
     const dir = mkdtempSync(join(tmpdir(), "anon-webui-"));
     let server: RunningServer | undefined;
     try {
+      // Fixture assets keep this route test on the current backend's
+      // asset shape; serving the real Bun-bundled entry is covered by
+      // the build smoke above (the loader migration lands separately).
       server = await startSessionServer({
         port: 0,
         token: "webui-token",
         runner: completeRunner,
+        webUi: fixtureAssets,
         stateFilePath: join(dir, "server.json"),
         logger: () => {},
       });
@@ -221,7 +254,7 @@ describe("WebUI page routes", () => {
 
       const bundle = await fetch(`${server.url}/webui.js`);
       expect(bundle.status).toBe(200);
-      expect(await bundle.text()).toContain("no sessions");
+      expect(await bundle.text()).toContain("webui-fixture");
 
       const api = await fetch(`${server.url}/sessions`);
       expect(api.status).toBe(401);
