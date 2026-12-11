@@ -16,7 +16,10 @@ Measured current size (2026-12-11): about 425 lines across `main.ts`, `view.ts`,
 
 Keep the current vanilla TypeScript + `Bun.build` in-memory bundle. Do not add React, Tailwind, Vite, or an SSR framework for the WebUI as it stands.
 
-If the stack is ever revisited, prefer a static SPA build (React + Vite producing files the server serves) over an SSR framework: a loopback-only single-user surface gains nothing from server rendering, and `anon serve` is already the host.
+If the stack is ever revisited, the agreed direction is a pure-Bun route, not a separate frontend toolchain:
+
+- **Backend (`anon serve`)**: when the v2 API surface grows (channel webhooks, model/memory management APIs), migrate the service from the hand-rolled `Bun.serve` handler to **Elysia**, for its routing, validation, and Eden Treaty end-to-end type safety between server and client.
+- **Frontend (WebUI)**: no Vite. Use **Bun's native HTML bundling with React and `bun-plugin-tailwind`**, talking to the Elysia server through an **Eden Treaty** client, so the whole stack stays on Bun and types flow from API routes to the UI.
 
 ## Consequences
 
@@ -34,4 +37,4 @@ Revisit triggers (any one is enough to reopen this decision):
 
 ## Open questions
 
-- None blocking. If revisited, the evaluation should compare React + Vite (static build) against staying vanilla at the then-current size, and record a new decision superseding this one.
+- None blocking. If revisited, the evaluation should compare the pure-Bun route above (Elysia + Bun HTML bundling with React, `bun-plugin-tailwind`, and Eden Treaty) against staying vanilla at the then-current size, and record a new decision superseding this one. Migration timing is driven by API growth (channel webhooks and management APIs), not by frontend fashion.
