@@ -8,7 +8,7 @@ import {
   loadProviderConfig,
   parseProviderConfig,
   providerConfigPath,
-  toModelEndpoints,
+  providerConfigToModelEndpoints,
 } from "../src/runtime/provider-config/index.ts";
 import type { ProviderConfig } from "../src/runtime/provider-config/index.ts";
 
@@ -102,7 +102,7 @@ describe("parseProviderConfig", () => {
       ],
     });
 
-    expect(toModelEndpoints(config)).toEqual([
+    expect(providerConfigToModelEndpoints(config)).toEqual([
       {
         baseUrl: "https://example.invalid/v1",
         apiKey: "test-key-1",

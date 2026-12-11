@@ -280,7 +280,7 @@ export async function loadMagpieConfig(
  * would send requests in the wrong API shape. Callers that know the
  * mapping supply `protocolFor`.
  */
-export function toModelEndpoints(
+export function magpieConfigToModelEndpoints(
   config: MagpieConfig | null,
   protocolFor?: (model: MagpieModel) => ModelProtocol | undefined,
 ): ModelEndpoint[] {

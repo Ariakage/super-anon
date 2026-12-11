@@ -84,7 +84,7 @@ export async function loadProviderConfig(
 }
 
 /** Project a config onto the endpoints the model access layer consumes. */
-export function toModelEndpoints(config: ProviderConfig): ModelEndpoint[] {
+export function providerConfigToModelEndpoints(config: ProviderConfig): ModelEndpoint[] {
   return config.endpoints.map((endpoint) => ({
     baseUrl: endpoint.baseUrl,
     apiKey: endpoint.apiKey,

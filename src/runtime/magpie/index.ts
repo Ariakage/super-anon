@@ -4,7 +4,7 @@ export {
   loadMagpieConfig,
   magpieConfigPath,
   parseMagpieConfig,
-  toModelEndpoints,
+  magpieConfigToModelEndpoints,
 } from "./load.ts";
 export type { LoadMagpieConfigOptions } from "./load.ts";
 export { createMagpieWatcher } from "./watch.ts";

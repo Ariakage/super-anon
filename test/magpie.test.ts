@@ -8,7 +8,7 @@ import {
   loadMagpieConfig,
   magpieConfigPath,
   parseMagpieConfig,
-  toModelEndpoints,
+  magpieConfigToModelEndpoints,
 } from "../src/runtime/magpie/index.ts";
 import type {
   MagpieConfig,
@@ -276,7 +276,7 @@ describe("loadMagpieConfig", () => {
   });
 });
 
-describe("toModelEndpoints", () => {
+describe("magpieConfigToModelEndpoints", () => {
   const config: MagpieConfig = {
     baseUrl: "http://127.0.0.1:3425/v1",
     apiKey: "magpie-anon",
@@ -289,12 +289,12 @@ describe("toModelEndpoints", () => {
   };
 
   test("null config yields no endpoints", () => {
-    expect(toModelEndpoints(null)).toEqual([]);
-    expect(toModelEndpoints(null, () => "openai-chat")).toEqual([]);
+    expect(magpieConfigToModelEndpoints(null)).toEqual([]);
+    expect(magpieConfigToModelEndpoints(null, () => "openai-chat")).toEqual([]);
   });
 
   test("model protocol wins, protocolFor fills gaps, unmapped are skipped", () => {
-    const endpoints = toModelEndpoints(config, (model) => {
+    const endpoints = magpieConfigToModelEndpoints(config, (model) => {
       // example-a states its own protocol, so this must not override it.
       return model.id === "example-b" || model.id === "example-a"
         ? "anthropic-messages"
@@ -322,7 +322,7 @@ describe("toModelEndpoints", () => {
 
   test("without protocolFor, models with no stated protocol are skipped", () => {
     expect(
-      toModelEndpoints(config).map((endpoint) => endpoint.protocol),
+      magpieConfigToModelEndpoints(config).map((endpoint) => endpoint.protocol),
     ).toEqual(["openai-chat", "gemini"]);
   });
 });

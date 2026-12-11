@@ -11,6 +11,22 @@ test("runtime barrel re-exports the implemented layers unambiguously", () => {
   expect(typeof runtime.parseModelRegistry).toBe("function");
   expect(typeof runtime.loadModelRegistry).toBe("function");
   expect(typeof runtime.ModelRegistryError).toBe("function");
+  // Provider config (V1-10) and Magpie (V1-09): the conversion helpers
+  // were qualified at integration time because both modules exported
+  // a `toModelEndpoints` name.
+  expect(typeof runtime.parseProviderConfig).toBe("function");
+  expect(typeof runtime.loadProviderConfig).toBe("function");
+  expect(typeof runtime.providerConfigToModelEndpoints).toBe("function");
+  expect(typeof runtime.listReachableModels).toBe("function");
+  expect(typeof runtime.parseMagpieConfig).toBe("function");
+  expect(typeof runtime.loadMagpieConfig).toBe("function");
+  expect(typeof runtime.createMagpieWatcher).toBe("function");
+  expect(typeof runtime.magpieConfigToModelEndpoints).toBe("function");
+  // Router loop and Session API (V1-04)
+  expect(typeof runtime.RouterLoop).toBe("function");
+  expect(typeof runtime.createRouterRunner).toBe("function");
+  expect(typeof runtime.SessionService).toBe("function");
+  expect(typeof runtime.createNoopMemoryHooks).toBe("function");
   // Tool runtime (V1-03)
   expect(typeof runtime.ToolRegistry).toBe("function");
   expect(typeof runtime.executeTool).toBe("function");

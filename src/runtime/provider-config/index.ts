@@ -8,6 +8,6 @@ export {
   listReachableModels,
   loadProviderConfig,
   providerConfigPath,
-  toModelEndpoints,
+  providerConfigToModelEndpoints,
 } from "./load.ts";
 export type { LoadProviderConfigOptions } from "./load.ts";
