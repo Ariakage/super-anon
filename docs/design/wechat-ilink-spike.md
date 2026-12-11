@@ -6,6 +6,11 @@ changed for this spike. It answers the verification questions left open by
 [v2-chat-channels.md](v2-chat-channels.md): terms, group support, and limits
 for the official iLink route.
 
+Decision (2026-12-11): WeChat stays deferred. The conditional-go probe
+described in §7 was not run; revisit when a live-account test is
+scheduled or Tencent stabilizes the server contract. Telegram + Lark
+remain the shipped v2 channels.
+
 Evidence labels used throughout:
 
 - **Verified** — primary source: Tencent's own plugin repository
