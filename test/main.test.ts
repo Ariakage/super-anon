@@ -22,7 +22,7 @@ describe("anon entry point", () => {
     }
   });
 
-  test("other commands run as a client through src/cli/ (until V1-05)", async () => {
-    await expect(main(["anything"])).rejects.toThrow(/V1-05/);
+  test("other commands run as a client through src/cli/", async () => {
+    await expect(main(["anything"])).rejects.toThrow(/unknown command "anything"/);
   });
 });
