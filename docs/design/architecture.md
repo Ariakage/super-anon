@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the super-anon architecture as confirmed with the user on 2026-12-11, based on a hand-drawn sketch reviewed together and the decisions that followed. It is a design, not a status report: the v1 first milestone (headless core, `anon serve`, CLI, TUI, Router/Workers, both model backends) is implemented; the WebUI and the v2 surfaces are not. Actual status lives in [docs/progress.md](../progress.md), and each confirmed direction has a record in [docs/decisions/](../decisions/).
+This document describes the super-anon architecture as confirmed with the user on 2026-12-11, based on a hand-drawn sketch reviewed together and the decisions that followed. It is a design, not a status report: v1 is implemented (headless core, `anon serve`, CLI, TUI, WebUI, Router/Workers, both model backends); the v2 surfaces are not. Actual status lives in [docs/progress.md](../progress.md), and each confirmed direction has a record in [docs/decisions/](../decisions/).
 
 ## Overview
 

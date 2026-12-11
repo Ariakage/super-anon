@@ -34,4 +34,4 @@ The repository is one Bun package with one `package.json`:
 
 ## Open questions
 
-- Where the WebUI's browser code is bundled, and whether the service serves the bundle from memory or from files.
+- Where the WebUI's browser code is bundled, and whether the service serves the bundle from memory or from files. Resolved in V1-18: the service bundles `src/web/main.ts` with `Bun.build` (browser target) at startup and serves HTML + bundle from memory; the server reads `src/web/` files by path rather than importing the web zone (0013 boundaries preserved).
