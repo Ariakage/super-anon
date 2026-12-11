@@ -35,10 +35,13 @@ server zone may not import (0013 boundaries).
 - **WebUI becomes a small console** with a navigation rail: Home
   (cards + live wiring summary), Chat (unchanged behavior), Models
   (Router model/effort plus per-model registry parameters: tags,
-  effort, benchmarks, cost), Routing (live topology diagram plus the
-  recent `model.selection` feed with ranking scores — the view model
-  now retains selections), and Channels (Telegram/Lark forms with
-  write-only secret fields).
+  effort, benchmarks, cost), Routing (live routing graph from You
+  through the Router and the model selector to the models and their
+  Workers, with per-model state, streamed output on the active edges
+  and nodes, and a live event feed, plus the recent `model.selection`
+  feed with ranking scores — the view model now retains selections,
+  decisions, and feed entries), and Channels (Telegram/Lark forms
+  with write-only secret fields).
 
 ## Consequences
 

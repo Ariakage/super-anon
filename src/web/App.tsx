@@ -20,7 +20,8 @@ import type {
   SendMessageRequest,
   SendMessageResponse,
 } from "../protocol/index.ts";
-import { WebUiState, formatElapsed } from "./view.ts";
+import { RoutingGraph, StreamFeed, stateBadgeClass } from "./routing-graph.tsx";
+import { WebUiState, formatElapsed, plural } from "./view.ts";
 import {
   THEME_OPTIONS,
   applyThemePreference,
@@ -78,26 +79,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
 function parseListInput(text: string): string[] {
   return text.split(/[\s,]+/).filter((part) => part.length > 0);
-}
-
-/** Badge style for a Worker state (queued, running, done, failed, timed_out). */
-function stateBadgeClass(state: string): string {
-  if (state === "running") {
-    return "badge badge-accent";
-  }
-  if (state === "done") {
-    return "badge badge-ok";
-  }
-  if (state === "failed" || state === "timed_out") {
-    return "badge badge-err";
-  }
-  return "badge";
 }
 
 interface AdminData {
@@ -560,16 +543,20 @@ export function WebUiApp(props: { client: WebUiClient }) {
           <div className="page">
             <PageHeader
               title="How routing works now"
-              description="The Router runs on one model and delegates subtasks through the model selector (score-ranked registry) to native Workers or named ACP harnesses. Picks stream live from the selected chat session."
+              description="The Router runs on one model and delegates subtasks through the model selector (score-ranked registry) to native Workers or named ACP harnesses. The graph follows the selected chat session live: each model shows its current status, and edges stream while a run is in flight."
             />
             <section className="panel">
-              <RoutingDiagram
+              <RoutingGraph
                 state={state}
-                routerModel={settings?.routerModel}
-                reachableCount={admin.reachableModelIds.length}
+                settings={settings}
+                models={admin.models}
+                reachableModelIds={admin.reachableModelIds}
                 harnessNames={Object.keys(settings?.acpHarnesses ?? {})}
               />
             </section>
+            <div className="mt-4">
+              <StreamFeed entries={state.feed} live={state.busy} nowMs={Date.now()} />
+            </div>
             <section className="mt-4">
               <h2 className="section-title">Recent model selections</h2>
               {state.selections.length === 0 ? (
@@ -808,96 +795,6 @@ function ChatView(props: {
           </div>
         )}
       </aside>
-    </div>
-  );
-}
-
-function Connector(props: { active: boolean; label: string }) {
-  return (
-    <div className={props.active ? "connector connector-active" : "connector"}>
-      <div className="connector-line" />
-      <div className="connector-label">{props.label}</div>
-    </div>
-  );
-}
-
-function DiagramNode(props: {
-  title: string;
-  lines: readonly string[];
-  highlight?: boolean;
-}) {
-  return (
-    <div className={props.highlight ? "node node-active" : "node"}>
-      <div className="node-title">{props.title}</div>
-      {props.lines.map((line, index) => (
-        <div key={index} className="node-line" title={line}>
-          {line}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function RoutingDiagram(props: {
-  state: WebUiState;
-  routerModel: string | undefined;
-  reachableCount: number;
-  harnessNames: readonly string[];
-}) {
-  const { state } = props;
-  const workers = [...state.workers.values()];
-  const running = state.busy;
-  const workerRunning = workers.some((worker) => worker.state === "running");
-  return (
-    <div>
-      <div className="flow">
-        <DiagramNode title="You" lines={["chat · telegram · lark"]} />
-        <Connector active={running} label="message" />
-        <DiagramNode
-          title="Router"
-          lines={[props.routerModel ?? "no router model set"]}
-          highlight={running}
-        />
-        <Connector active={running} label="rank + dispatch" />
-        <DiagramNode
-          title="Model selector"
-          lines={[
-            plural(props.reachableCount, "reachable model"),
-            "score = benchmarks − cost/latency",
-          ]}
-        />
-        <Connector active={workerRunning} label="subtasks" />
-        <DiagramNode
-          title="Workers"
-          lines={
-            workers.length === 0
-              ? ["(none yet this session)"]
-              : workers.slice(0, 4).map(
-                  (worker) =>
-                    `${worker.harness ? `acp/${worker.harness}` : worker.kind} · ${worker.modelId ?? "—"} · ${worker.state}`,
-                )
-          }
-          highlight={workerRunning}
-        />
-      </div>
-      <div className="flow-meta">
-        <span className="badge">native workers: registry models</span>
-        {props.harnessNames.length === 0 ? (
-          <span className="badge">acp harnesses: none configured</span>
-        ) : (
-          props.harnessNames.map((name) => (
-            <span key={name} className="badge">
-              acp/{name}
-            </span>
-          ))
-        )}
-        <span className="badge">
-          session: {state.selectedSessionId?.slice(0, 8) ?? "pick one in Chat"}
-        </span>
-        <span className={running ? "badge badge-ok" : "badge"}>
-          {running ? "running" : state.status}
-        </span>
-      </div>
     </div>
   );
 }
