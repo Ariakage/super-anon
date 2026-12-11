@@ -1,0 +1,57 @@
+{
+  "models": [
+    {
+      "id": "example-fast-small",
+      "benchmarks": {
+        "coding": 42,
+        "math": 38,
+        "reasoning": 35
+      },
+      "cost": {
+        "inputUsdPerMillionTokens": 0.15,
+        "outputUsdPerMillionTokens": 0.6,
+        "perRequestUsd": 0.001
+      },
+      "latency": {
+        "timeToFirstTokenMs": 120,
+        "outputTokensPerSecond": 180
+      }
+    },
+    {
+      "id": "example-balanced",
+      "benchmarks": {
+        "coding": 68,
+        "math": 64,
+        "reasoning": 61,
+        "swe-bench": 40
+      },
+      "cost": {
+        "inputUsdPerMillionTokens": 1.25,
+        "outputUsdPerMillionTokens": 5,
+        "perRequestUsd": 0.004
+      },
+      "latency": {
+        "timeToFirstTokenMs": 350,
+        "outputTokensPerSecond": 95
+      }
+    },
+    {
+      "id": "example-deep-reasoning",
+      "benchmarks": {
+        "coding": 85,
+        "math": 88,
+        "reasoning": 90,
+        "swe-bench": 62
+      },
+      "cost": {
+        "inputUsdPerMillionTokens": 7.5,
+        "outputUsdPerMillionTokens": 30,
+        "perRequestUsd": 0.02
+      },
+      "latency": {
+        "timeToFirstTokenMs": 900,
+        "outputTokensPerSecond": 42
+      }
+    }
+  ]
+}
