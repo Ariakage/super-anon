@@ -17,9 +17,28 @@ export interface ModelEndpoint {
   protocol: ModelProtocol;
 }
 
+/** One structured tool call as emitted by a model and replayed in history. */
+export interface ModelToolCall {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
 export type ModelMessage =
-  | { role: "system" | "user" | "assistant"; content: string }
-  | { role: "tool"; toolCallId: string; content: string };
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | {
+      role: "assistant";
+      content: string;
+      toolCalls?: readonly ModelToolCall[];
+    }
+  | {
+      role: "tool";
+      toolCallId: string;
+      /** The called tool's name (Gemini function responses are matched by name). */
+      toolName?: string;
+      content: string;
+    };
 
 export interface ToolSpec {
   name: string;
@@ -43,10 +62,7 @@ export interface ModelUsage {
 
 export type ModelEvent =
   | { type: "text_delta"; text: string }
-  | {
-      type: "tool_call";
-      call: { id: string; name: string; arguments: unknown };
-    }
+  | { type: "tool_call"; call: ModelToolCall }
   | { type: "done"; finishReason: string; usage?: ModelUsage };
 
 export interface ModelAccessOptions {

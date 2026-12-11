@@ -120,6 +120,8 @@ describe("RouterLoop", () => {
 
     const seenToolContents: string[] = [];
     const seenToolSpecs: string[] = [];
+    const seenAssistantHistory: string[] = [];
+    const seenToolNames: (string | undefined)[] = [];
     const modelClient = createFakeModelClient((_endpoint, request) => {
       seenToolSpecs.push(
         ...(request.tools ?? []).map((tool) => `${tool.name}:${JSON.stringify(tool.parameters)}`),
@@ -135,6 +137,9 @@ describe("RouterLoop", () => {
         ] satisfies ModelEvent[];
       }
       seenToolContents.push(toolMessage.content);
+      seenToolNames.push(toolMessage.toolName);
+      const assistantMessage = request.messages.find((message) => message.role === "assistant");
+      seenAssistantHistory.push(JSON.stringify(assistantMessage?.toolCalls ?? []));
       return [
         { type: "text_delta", text: "done: ping" },
         { type: "done", finishReason: "stop" },
@@ -152,6 +157,10 @@ describe("RouterLoop", () => {
     });
     expect(handledArgs).toEqual([{ text: "ping" }]);
     expect(seenToolContents).toEqual(['{"echoed":"ping"}']);
+    expect(seenToolNames).toEqual(["echo"]);
+    expect(seenAssistantHistory).toEqual([
+      JSON.stringify([{ id: "c1", name: "echo", arguments: { text: "ping" } }]),
+    ]);
     expect(seenToolSpecs[0]).toContain("echo:");
     expect(events).toContainEqual({
       type: "router.decision",

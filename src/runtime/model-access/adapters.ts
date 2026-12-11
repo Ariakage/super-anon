@@ -4,6 +4,7 @@ import {
   type ModelEndpoint,
   type ModelEvent,
   type ModelRequest,
+  type ModelToolCall,
   type ModelUsage,
 } from "./types.ts";
 
@@ -86,6 +87,33 @@ function prepare(endpoint: ModelEndpoint, request: ModelRequest): string {
       if (typeof toolCallId !== "string" || toolCallId === "") {
         throw invalidRequest("tool message toolCallId must be a non-empty string");
       }
+      const toolName: unknown = message.toolName;
+      if (
+        toolName !== undefined &&
+        (typeof toolName !== "string" || toolName === "")
+      ) {
+        throw invalidRequest("tool message toolName must be a non-empty string when provided");
+      }
+    }
+    if (role === "assistant" && message.toolCalls !== undefined) {
+      const toolCalls: unknown = message.toolCalls;
+      if (!Array.isArray(toolCalls)) {
+        throw invalidRequest("assistant toolCalls must be an array when provided");
+      }
+      for (const entry of toolCalls) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+          throw invalidRequest("assistant toolCalls entries must be objects");
+        }
+        const record: Record<string, unknown> = entry;
+        const id: unknown = record["id"];
+        const name: unknown = record["name"];
+        if (typeof id !== "string" || id === "") {
+          throw invalidRequest("assistant toolCalls entries must have a non-empty string id");
+        }
+        if (typeof name !== "string" || name === "") {
+          throw invalidRequest("assistant toolCalls entries must have a non-empty string name");
+        }
+      }
     }
   }
   if (request.tools !== undefined) {
@@ -139,6 +167,61 @@ function systemTexts(request: ModelRequest): string[] {
 function joinedSystem(request: ModelRequest): string | undefined {
   const texts = systemTexts(request);
   return texts.length > 0 ? texts.join("\n\n") : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Serialize tool-call arguments for wire formats that take a JSON string. */
+function stringifyToolArguments(args: unknown): string {
+  if (typeof args === "string") {
+    return args;
+  }
+  if (args === undefined) {
+    return "{}";
+  }
+  try {
+    return JSON.stringify(args) ?? "{}";
+  } catch {
+    throw invalidRequest("tool call arguments must be JSON-serializable");
+  }
+}
+
+/** Coerce tool-call arguments to the JSON object Anthropic/Gemini inputs require. */
+function toolInputObject(args: unknown): Record<string, unknown> {
+  if (isPlainRecord(args)) {
+    return args;
+  }
+  if (args === undefined) {
+    return {};
+  }
+  if (typeof args === "string") {
+    try {
+      const parsed: unknown = JSON.parse(args);
+      if (isPlainRecord(parsed)) {
+        return parsed;
+      }
+      return { value: parsed };
+    } catch {
+      return { value: args };
+    }
+  }
+  return { value: args };
+}
+
+function toolCallItems(
+  toolCalls: readonly ModelToolCall[],
+): { id: string; name: string; arguments: string }[] {
+  return toolCalls.map((call) => ({
+    id: call.id,
+    name: call.name,
+    arguments: stringifyToolArguments(call.arguments),
+  }));
 }
 
 function asRecord(value: unknown, context: string): Record<string, unknown> {
@@ -349,6 +432,20 @@ export async function* streamOpenAiChat(
         tool_call_id: message.toolCallId,
         content: message.content,
       });
+    } else if (
+      message.role === "assistant" &&
+      message.toolCalls !== undefined &&
+      message.toolCalls.length > 0
+    ) {
+      messages.push({
+        role: "assistant",
+        content: message.content.length > 0 ? message.content : null,
+        tool_calls: toolCallItems(message.toolCalls).map((call) => ({
+          id: call.id,
+          type: "function",
+          function: { name: call.name, arguments: call.arguments },
+        })),
+      });
     } else {
       messages.push({ role: message.role, content: message.content });
     }
@@ -465,10 +562,9 @@ export async function* streamOpenAiChat(
 // ---------------------------------------------------------------------------
 // OpenAI Responses
 // ---------------------------------------------------------------------------
-// Mapping notes: system texts go to `instructions`. Tool results become
-// `function_call_output` items. Assistant tool calls are out of scope for
-// this mapping: ModelMessage assistant entries carry plain content only,
-// so there is no call id/name to replay.
+// Mapping notes: system texts go to `instructions`. Assistant tool calls
+// become `function_call` items; tool results become
+// `function_call_output` items keyed by call id.
 
 export async function* streamOpenAiResponses(
   endpoint: ModelEndpoint,
@@ -488,6 +584,25 @@ export async function* streamOpenAiResponses(
         call_id: message.toolCallId,
         output: message.content,
       });
+    } else if (
+      message.role === "assistant" &&
+      message.toolCalls !== undefined &&
+      message.toolCalls.length > 0
+    ) {
+      if (message.content.length > 0) {
+        input.push({
+          role: "assistant",
+          content: [{ type: "output_text", text: message.content }],
+        });
+      }
+      for (const call of toolCallItems(message.toolCalls)) {
+        input.push({
+          type: "function_call",
+          call_id: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        });
+      }
     } else {
       input.push({ role: message.role, content: message.content });
     }
@@ -667,9 +782,9 @@ export async function* streamOpenAiResponses(
 // ---------------------------------------------------------------------------
 // Anthropic Messages
 // ---------------------------------------------------------------------------
-// Mapping note: tool results have no native home in this simplified
-// mapping (Anthropic expects tool_result blocks tied to a tool_use id),
-// so a tool message is flattened to a user message carrying its content.
+// Mapping notes (strict Anthropic shape): assistant tool calls become
+// `tool_use` content blocks; tool results become `tool_result` blocks in
+// a user message, keyed by the tool_use id.
 
 export async function* streamAnthropicMessages(
   endpoint: ModelEndpoint,
@@ -678,13 +793,40 @@ export async function* streamAnthropicMessages(
   signal: AbortSignal,
 ): AsyncGenerator<ModelEvent> {
   const baseUrl = prepare(endpoint, request);
-  const messages: { role: string; content: string }[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   for (const message of request.messages) {
     if (message.role === "system") {
       continue; // Carried by the top-level `system` field instead.
     }
     if (message.role === "tool") {
-      messages.push({ role: "user", content: message.content });
+      messages.push({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: message.toolCallId,
+            content: message.content,
+          },
+        ],
+      });
+    } else if (
+      message.role === "assistant" &&
+      message.toolCalls !== undefined &&
+      message.toolCalls.length > 0
+    ) {
+      const blocks: Record<string, unknown>[] = [];
+      if (message.content.length > 0) {
+        blocks.push({ type: "text", text: message.content });
+      }
+      for (const call of message.toolCalls) {
+        blocks.push({
+          type: "tool_use",
+          id: call.id,
+          name: call.name,
+          input: toolInputObject(call.arguments),
+        });
+      }
+      messages.push({ role: "assistant", content: blocks });
     } else {
       messages.push({ role: message.role, content: message.content });
     }
@@ -855,8 +997,9 @@ export async function* streamAnthropicMessages(
 // ---------------------------------------------------------------------------
 // Gemini
 // ---------------------------------------------------------------------------
-// Mapping note: like Anthropic above, a tool result is flattened to a
-// user turn carrying its content, since this mapping keeps parts textual.
+// Mapping notes (strict Gemini shape): assistant tool calls become
+// `functionCall` parts on the model turn; tool results become
+// `functionResponse` parts on a user turn, matched by function name.
 
 export async function* streamGemini(
   endpoint: ModelEndpoint,
@@ -870,9 +1013,40 @@ export async function* streamGemini(
     if (message.role === "system") {
       continue; // Carried by `systemInstruction` instead.
     }
-    const role =
-      message.role === "assistant" ? "model" : "user";
-    contents.push({ role, parts: [{ text: message.content }] });
+    if (message.role === "tool") {
+      contents.push({
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              name: message.toolName ?? message.toolCallId,
+              response: { result: message.content },
+            },
+          },
+        ],
+      });
+    } else if (
+      message.role === "assistant" &&
+      message.toolCalls !== undefined &&
+      message.toolCalls.length > 0
+    ) {
+      const parts: Record<string, unknown>[] = [];
+      if (message.content.length > 0) {
+        parts.push({ text: message.content });
+      }
+      for (const call of message.toolCalls) {
+        parts.push({
+          functionCall: {
+            name: call.name,
+            args: toolInputObject(call.arguments),
+          },
+        });
+      }
+      contents.push({ role: "model", parts });
+    } else {
+      const role = message.role === "assistant" ? "model" : "user";
+      contents.push({ role, parts: [{ text: message.content }] });
+    }
   }
   const body: Record<string, unknown> = { contents };
   const system = joinedSystem(request);

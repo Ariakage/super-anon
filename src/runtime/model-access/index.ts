@@ -8,6 +8,7 @@ export type {
   ModelMessage,
   ModelProtocol,
   ModelRequest,
+  ModelToolCall,
   ModelUsage,
   ToolSpec,
 } from "./types.ts";

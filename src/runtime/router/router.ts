@@ -224,12 +224,10 @@ export class RouterLoop {
         results.push(result);
       }
 
-      // ModelMessage assistant entries carry plain text only: there is
-      // no field to replay the assistant tool calls themselves, so the
-      // tool outcomes follow as tool messages (see the model-access
-      // adapters). Some providers want the preceding tool-call blocks;
-      // widening ModelMessage is the fix when that bites.
-      history.push({ role: "assistant", content: turnText });
+      // Replay the assistant tool calls structurally so strict providers
+      // accept the history: adapters map them to each protocol's native
+      // tool-call shape and the tool results follow as tool messages.
+      history.push({ role: "assistant", content: turnText, toolCalls: turnToolCalls });
       for (let index = 0; index < turnToolCalls.length; index += 1) {
         const call = turnToolCalls[index];
         const result = results[index];
@@ -239,6 +237,7 @@ export class RouterLoop {
         history.push({
           role: "tool",
           toolCallId: result.callId ?? call.id ?? call.name,
+          toolName: call.name,
           content: formatToolResult(result),
         });
       }

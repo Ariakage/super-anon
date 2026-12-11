@@ -558,7 +558,10 @@ describe("anthropic-messages adapter", () => {
     const messages = asArray(body["messages"]);
     expect(messages).toHaveLength(2);
     expect(asRecord(messages[0])).toEqual({ role: "user", content: "Look up x" });
-    expect(asRecord(messages[1])).toEqual({ role: "user", content: "earlier result" });
+    expect(asRecord(messages[1])).toEqual({
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "toolu_0", content: "earlier result" }],
+    });
     const tools = asArray(body["tools"]);
     expect(asRecord(tools[0])).toEqual({
       name: "lookup",
@@ -643,6 +646,129 @@ describe("gemini adapter", () => {
     const tools = asArray(body["tools"]);
     const declarations = asArray(asRecord(tools[0])["functionDeclarations"]);
     expect(asRecord(declarations[0])["name"]).toBe("search");
+  });
+});
+
+describe("structured tool history mapping", () => {
+  const history: ModelRequest["messages"] = [
+    { role: "user", content: "weather?" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "call_1", name: "get_weather", arguments: { city: "Oslo" } }],
+    },
+    { role: "tool", toolCallId: "call_1", toolName: "get_weather", content: "sunny" },
+  ];
+
+  test("openai-chat replays assistant tool_calls and tool_call_id strictly", async () => {
+    const { fetchFn, calls } = capturingFetch(() => sseResponse(["[DONE]"]));
+    const client = createHttpModelClient(fetchFn);
+    await collect(client, openAiChatEndpoint, { model: "test-model", messages: history });
+    const call = calls[0];
+    if (call === undefined) throw new Error("fetch was not called");
+    const messages = asArray(bodyRecord(call)["messages"]);
+    expect(asRecord(messages[1])).toEqual({
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: "call_1",
+          type: "function",
+          function: { name: "get_weather", arguments: '{"city":"Oslo"}' },
+        },
+      ],
+    });
+    expect(asRecord(messages[2])).toEqual({
+      role: "tool",
+      tool_call_id: "call_1",
+      content: "sunny",
+    });
+  });
+
+  test("openai-responses replays function_call and function_call_output items", async () => {
+    const { fetchFn, calls } = capturingFetch(() =>
+      sseResponse(
+        sseJson([
+          {
+            type: "response.completed",
+            response: { status: "completed", usage: { input_tokens: 3, output_tokens: 2 } },
+          },
+        ]),
+      ),
+    );
+    const client = createHttpModelClient(fetchFn);
+    const endpoint: ModelEndpoint = {
+      baseUrl: "https://api.example.test/v1",
+      apiKey: "test-key",
+      protocol: "openai-responses",
+    };
+    await collect(client, endpoint, { model: "test-model", messages: history });
+    const call = calls[0];
+    if (call === undefined) throw new Error("fetch was not called");
+    const input = asArray(bodyRecord(call)["input"]);
+    expect(asRecord(input[1])).toEqual({
+      type: "function_call",
+      call_id: "call_1",
+      name: "get_weather",
+      arguments: '{"city":"Oslo"}',
+    });
+    expect(asRecord(input[2])).toEqual({
+      type: "function_call_output",
+      call_id: "call_1",
+      output: "sunny",
+    });
+  });
+
+  test("anthropic replays tool_use and tool_result blocks", async () => {
+    const { fetchFn, calls } = capturingFetch(() => sseResponse(sseJson([{ type: "message_stop" }])));
+    const client = createHttpModelClient(fetchFn);
+    const endpoint: ModelEndpoint = {
+      baseUrl: "https://api.example.test",
+      apiKey: "test-key",
+      protocol: "anthropic-messages",
+    };
+    await collect(client, endpoint, { model: "test-model", messages: history });
+    const call = calls[0];
+    if (call === undefined) throw new Error("fetch was not called");
+    const messages = asArray(bodyRecord(call)["messages"]);
+    expect(asRecord(messages[1])).toEqual({
+      role: "assistant",
+      content: [{ type: "tool_use", id: "call_1", name: "get_weather", input: { city: "Oslo" } }],
+    });
+    expect(asRecord(messages[2])).toEqual({
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "call_1", content: "sunny" }],
+    });
+  });
+
+  test("gemini replays functionCall and functionResponse parts matched by name", async () => {
+    const { fetchFn, calls } = capturingFetch(() =>
+      sseResponse(
+        sseJson([
+          { candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }] },
+        ]),
+      ),
+    );
+    const client = createHttpModelClient(fetchFn);
+    const endpoint: ModelEndpoint = {
+      baseUrl: "https://api.example.test/v1beta",
+      apiKey: "test-key",
+      protocol: "gemini",
+    };
+    await collect(client, endpoint, { model: "test-model", messages: history });
+    const call = calls[0];
+    if (call === undefined) throw new Error("fetch was not called");
+    const contents = asArray(bodyRecord(call)["contents"]);
+    expect(asRecord(contents[1])).toEqual({
+      role: "model",
+      parts: [{ functionCall: { name: "get_weather", args: { city: "Oslo" } } }],
+    });
+    expect(asRecord(contents[2])).toEqual({
+      role: "user",
+      parts: [
+        { functionResponse: { name: "get_weather", response: { result: "sunny" } } },
+      ],
+    });
   });
 });
 
