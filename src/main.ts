@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runChannels } from "./channels/index.ts";
 import { runCli } from "./cli/index.ts";
 import { runServe } from "./server/index.ts";
 import { runTui } from "./tui/index.ts";
@@ -8,11 +9,13 @@ const USAGE = `Usage: anon <command> [options]
 Commands:
   (no arguments)  Open the interactive TUI
   serve      Start the resident local service
+  channels   Run configured chat channel adapters
   --help     Show this help
 `;
 
 export interface MainDeps {
   runTui?: () => Promise<number>;
+  runChannels?: () => Promise<number>;
 }
 
 /**
@@ -35,6 +38,8 @@ export async function main(
   }
   if (command === "serve") {
     await runServe(rest);
+  } else if (command === "channels") {
+    await (deps.runChannels ?? runChannels)();
   } else {
     await runCli([command, ...rest]);
   }

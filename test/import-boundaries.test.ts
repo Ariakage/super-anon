@@ -26,7 +26,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   tui: ["client", "protocol", "tui"],
   web: ["client", "protocol", "web"],
   channels: ["client", "protocol", "channels"],
-  entry: ["entry", "server", "cli", "tui", "client", "protocol"],
+  entry: ["entry", "server", "cli", "tui", "channels", "client", "protocol"],
   magpie: [],
 };
 

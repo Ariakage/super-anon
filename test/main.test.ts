@@ -34,6 +34,19 @@ describe("anon entry point", () => {
     }
   });
 
+  test("channels command runs the channel adapters", async () => {
+    let ran = false;
+    await expect(
+      main(["channels"], {
+        runChannels: async () => {
+          ran = true;
+          return 0;
+        },
+      }),
+    ).resolves.toBe(0);
+    expect(ran).toBe(true);
+  });
+
   test("other commands run as a client through src/cli/", async () => {
     await expect(main(["anything"])).rejects.toThrow(/unknown command "anything"/);
   });
