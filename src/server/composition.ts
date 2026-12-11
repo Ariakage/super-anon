@@ -45,6 +45,13 @@ export interface CompositionDeps {
   routerEndpoint?: ModelEndpoint;
   /** Worker runner override (tests); defaults to the native runner. */
   nativeRunner?: WorkerRunner;
+  /**
+   * ACP runner when harness commands are configured by the embedder.
+   * No launch-command configuration source exists yet (open question),
+   * so the default composition leaves ACP subtasks unconfigured and
+   * they fail per-item instead of stopping the run.
+   */
+  acpRunner?: WorkerRunner;
   workerLimits?: Partial<WorkerLimits>;
   now?: () => Date;
   idFactory?: () => string;
@@ -133,7 +140,10 @@ export function createComposedSessionRunner(
         ...(deps.now !== undefined ? { now: deps.now } : {}),
       });
     const dispatcher = new WorkerDispatcher({
-      runners: { native: nativeRunner },
+      runners:
+        deps.acpRunner !== undefined
+          ? { native: nativeRunner, acp: deps.acpRunner }
+          : { native: nativeRunner },
       sink: input.sink,
       picker,
       limits,

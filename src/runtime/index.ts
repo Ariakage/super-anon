@@ -5,6 +5,7 @@
  * the in-process Session API (V1-04). Workers (V1-11) land here as
  * they are implemented.
  */
+export * from "./acp/index.ts";
 export * from "./magpie/index.ts";
 export * from "./model-access/index.ts";
 export * from "./model-registry/index.ts";
