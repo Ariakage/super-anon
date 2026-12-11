@@ -212,7 +212,13 @@ export class SessionClient {
     }
     this.#baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.#token = options.token;
-    this.#fetchFn = options.fetchFn ?? fetch;
+    // Wrap the global fetch instead of storing it detached: browsers
+    // throw "Illegal invocation" when window.fetch is called as a
+    // method of anything else (e.g. `this.#fetchFn(...)`).
+    this.#fetchFn =
+      options.fetchFn ??
+      ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+        fetch(input, init));
     this.#webSocketFactory =
       options.webSocketFactory ?? ((url: string): MinimalWebSocket => new WebSocket(url));
   }

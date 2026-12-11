@@ -432,4 +432,31 @@ describe("SessionClient subscribeEvents", () => {
     await subscription.unsubscribe();
     expect(socket.closeCalls).toBe(0);
   });
+
+  test("default fetch binding survives detached invocation (browser illegal-invocation regression)", async () => {
+    const originalFetch = globalThis.fetch;
+    let clientRef: SessionClient | undefined;
+    // Browsers throw "Illegal invocation" when window.fetch runs with a
+    // receiver that is not the global object; simulate that here.
+    const receiverSensitiveFetch = function (this: unknown) {
+      if (this === clientRef) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ sessions: [session] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    } as unknown as typeof fetch;
+    globalThis.fetch = receiverSensitiveFetch;
+    try {
+      const client = new SessionClient({ baseUrl: BASE_URL, token: TOKEN });
+      clientRef = client;
+      const result = await client.listSessions();
+      expect(result.sessions).toEqual([session]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
