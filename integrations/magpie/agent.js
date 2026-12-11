@@ -13,6 +13,14 @@
 // file on disconnect. anon watches the file itself, so this package needs no
 // runtime (Bun/provider) module in Magpie's plugin host.
 //
+// The config path is fixed on purpose. This module runs in moejs with only
+// a `console` global installed by Magpie (see agentplug's Compile), so it
+// cannot read XDG_CONFIG_HOME to conditionalize the path; Magpie would
+// expand $VAR in `config` itself, but a variable that is unset must not be
+// trusted to expand somewhere safe. Anon's reader instead resolves
+// $XDG_CONFIG_HOME/anon/magpie.json first and falls back to this file when
+// the XDG one is absent, so both placements work (0003, revised).
+//
 // Fields used are only the ones the plugin reference documents for the agent
 // export: `id`, `name`, `bin`, `config`, and `format`. `prefix` is omitted
 // because it is only written before a model id Magpie writes, and there is

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
   createMagpieWatcher,
   loadMagpieConfig,
   magpieConfigPath,
+  magpieConfigPaths,
   parseMagpieConfig,
   magpieConfigToModelEndpoints,
 } from "../src/runtime/magpie/index.ts";
@@ -206,6 +207,22 @@ describe("magpieConfigPath", () => {
       expected,
     );
   });
+
+  test("candidates are XDG first, then the ~/.config fallback", () => {
+    expect(magpieConfigPaths({ XDG_CONFIG_HOME: "/tmp/xdg-config" }, "/home/user")).toEqual([
+      join("/tmp/xdg-config", "anon", "magpie.json"),
+      join("/home/user", ".config", "anon", "magpie.json"),
+    ]);
+    expect(magpieConfigPaths({}, "/home/user")).toEqual([
+      join("/home/user", ".config", "anon", "magpie.json"),
+    ]);
+  });
+
+  test("candidates deduplicate when XDG_CONFIG_HOME is ~/.config", () => {
+    expect(
+      magpieConfigPaths({ XDG_CONFIG_HOME: "/home/user/.config" }, "/home/user"),
+    ).toEqual([join("/home/user", ".config", "anon", "magpie.json")]);
+  });
 });
 
 describe("loadMagpieConfig", () => {
@@ -270,6 +287,74 @@ describe("loadMagpieConfig", () => {
       const failure = loadMagpieConfig({ path });
       await expect(failure).rejects.toBeInstanceOf(MagpieConfigError);
       await expect(failure).rejects.toThrow(new RegExp(path.replaceAll("\\", "\\\\")));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("loadMagpieConfig path fallback", () => {
+  test("uses the ~/.config file when the XDG file is absent", async () => {
+    const dir = await tempDir();
+    try {
+      const home = join(dir, "home");
+      const xdg = join(dir, "xdg");
+      const fallbackPath = join(home, ".config", "anon", "magpie.json");
+      await mkdir(join(home, ".config", "anon"), { recursive: true });
+      await writeFile(fallbackPath, validConfigJson(["example-fallback"]), "utf8");
+
+      expect(await loadMagpieConfig({ env: { XDG_CONFIG_HOME: xdg }, home })).toEqual({
+        baseUrl: "http://127.0.0.1:3425/v1",
+        apiKey: "magpie-anon",
+        models: [{ id: "example-fallback" }],
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the XDG file wins when both candidates exist", async () => {
+    const dir = await tempDir();
+    try {
+      const home = join(dir, "home");
+      const xdg = join(dir, "xdg");
+      await mkdir(join(home, ".config", "anon"), { recursive: true });
+      await mkdir(join(xdg, "anon"), { recursive: true });
+      await writeFile(
+        join(home, ".config", "anon", "magpie.json"),
+        validConfigJson(["example-fallback"]),
+        "utf8",
+      );
+      await writeFile(
+        join(xdg, "anon", "magpie.json"),
+        validConfigJson(["example-xdg"]),
+        "utf8",
+      );
+
+      const config = await loadMagpieConfig({ env: { XDG_CONFIG_HOME: xdg }, home });
+      expect(config?.models).toEqual([{ id: "example-xdg" }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an existing but invalid XDG file throws instead of falling through", async () => {
+    const dir = await tempDir();
+    try {
+      const home = join(dir, "home");
+      const xdg = join(dir, "xdg");
+      await mkdir(join(home, ".config", "anon"), { recursive: true });
+      await mkdir(join(xdg, "anon"), { recursive: true });
+      await writeFile(
+        join(home, ".config", "anon", "magpie.json"),
+        validConfigJson(["example-fallback"]),
+        "utf8",
+      );
+      await writeFile(join(xdg, "anon", "magpie.json"), "{ not json", "utf8");
+
+      await expect(
+        loadMagpieConfig({ env: { XDG_CONFIG_HOME: xdg }, home }),
+      ).rejects.toBeInstanceOf(MagpieConfigError);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -503,6 +588,51 @@ describe("createMagpieWatcher", () => {
       expect(calls).toBe(0);
     } finally {
       await watcher.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("with XDG set but absent, the ~/.config fallback is loaded and both candidates are watched", async () => {
+    const dir = await tempDir();
+    try {
+      const home = join(dir, "home");
+      const xdg = join(dir, "xdg");
+      const xdgPath = join(xdg, "anon", "magpie.json");
+      const fallbackPath = join(home, ".config", "anon", "magpie.json");
+      await mkdir(join(home, ".config", "anon"), { recursive: true });
+      await writeFile(fallbackPath, validConfigJson(["example-a"]), "utf8");
+
+      const listeners = new Map<string, () => void>();
+      const closed: string[] = [];
+      const watcher = createMagpieWatcher({
+        env: { XDG_CONFIG_HOME: xdg },
+        home,
+        debounceMs: 5,
+        watchFn: (watchedPath, cb) => {
+          listeners.set(watchedPath, cb);
+          return {
+            close: () => {
+              closed.push(watchedPath);
+            },
+          };
+        },
+      });
+
+      const initial = await watcher.start();
+      expect(initial?.models).toEqual([{ id: "example-a" }]);
+      expect([...listeners.keys()]).toEqual([xdgPath, fallbackPath]);
+
+      const changed = new Promise<Change>((resolve) => {
+        watcher.onChange((next, previous) => resolve({ next, previous }));
+      });
+      await writeFile(fallbackPath, validConfigJson(["example-b"]), "utf8");
+      listeners.get(fallbackPath)?.();
+      const change = await changed;
+      expect(change.next?.models).toEqual([{ id: "example-b" }]);
+
+      await watcher.stop();
+      expect(closed).toEqual([xdgPath, fallbackPath]);
+    } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });

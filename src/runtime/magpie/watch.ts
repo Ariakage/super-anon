@@ -2,7 +2,11 @@ import { watch as fsWatch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname } from "node:path";
 import type { MagpieConfig } from "./types.ts";
-import { loadMagpieConfig, magpieConfigPath } from "./load.ts";
+import {
+  loadMagpieConfig,
+  magpieConfigPaths,
+  type LoadMagpieConfigOptions,
+} from "./load.ts";
 
 /** Injectable file watcher: subscribe to `path`, call `listener` on change. */
 export type WatchFn = (
@@ -100,6 +104,9 @@ function configsEqual(
  *   keep using the old config (in-flight requests are not disturbed).
  * - An invalid file on reload notifies `onError` handlers, keeps the last
  *   valid `current()`, and fires no `onChange`.
+ * - With no explicit path, loading follows {@link magpieConfigPaths}
+ *   (XDG first, `~/.config` fallback) and every candidate path is
+ *   watched, so a file appearing at either location is applied.
  * - A deleted file is a disconnection: the next config is `null` and
  *   `onChange` fires.
  * - `stop()` closes the underlying watcher, unsubscribes every handler,
@@ -114,7 +121,12 @@ export function createMagpieWatcher(
   }
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
-  const path = options.path ?? magpieConfigPath(env, home);
+  const loadOptions: LoadMagpieConfigOptions =
+    options.path !== undefined ? { path: options.path } : { env, home };
+  const paths =
+    options.path !== undefined
+      ? [options.path]
+      : magpieConfigPaths(env, home);
   const watchFn = options.watchFn ?? defaultWatchFn;
 
   const changeHandlers = new Set<
@@ -123,7 +135,7 @@ export function createMagpieWatcher(
   const errorHandlers = new Set<(error: unknown) => void>();
 
   let currentConfig: MagpieConfig | null = null;
-  let handle: { close(): void } | null = null;
+  let handles: { close(): void }[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   // Reloads are serialized on this chain so a slow reload cannot be
@@ -160,7 +172,7 @@ export function createMagpieWatcher(
     }
     let next: MagpieConfig | null;
     try {
-      next = await loadMagpieConfig({ path });
+      next = await loadMagpieConfig(loadOptions);
     } catch (error) {
       if (!stopped) {
         notifyError(error);
@@ -193,7 +205,7 @@ export function createMagpieWatcher(
 
   return {
     start(): Promise<MagpieConfig | null> {
-      if (handle !== null) {
+      if (handles.length > 0) {
         return Promise.resolve(currentConfig);
       }
       if (startPromise !== null) {
@@ -202,12 +214,12 @@ export function createMagpieWatcher(
       stopped = false;
       startPromise = (async (): Promise<MagpieConfig | null> => {
         try {
-          const initial = await loadMagpieConfig({ path });
+          const initial = await loadMagpieConfig(loadOptions);
           if (stopped) {
             return initial;
           }
           currentConfig = initial;
-          handle = watchFn(path, scheduleReload);
+          handles = paths.map((candidate) => watchFn(candidate, scheduleReload));
           return currentConfig;
         } finally {
           startPromise = null;
@@ -240,11 +252,13 @@ export function createMagpieWatcher(
         clearTimeout(timer);
         timer = null;
       }
-      const toClose = handle;
-      handle = null;
+      const toClose = handles;
+      handles = [];
       changeHandlers.clear();
       errorHandlers.clear();
-      toClose?.close();
+      for (const handle of toClose) {
+        handle.close();
+      }
     },
   };
 }

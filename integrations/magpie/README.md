@@ -55,12 +55,15 @@ open ([0009](../../docs/decisions/0009-model-access-magpie-first.md)).
 Assumed, not verified: that `anon` is not one of Magpie's built-in agent
 ids (a plugin may not reuse one); the minimum Magpie version that supports
 connect-only agent plugins (not tested against a Magpie release here —
-that remains an open question in 0003); and whether the config folder
-follows `XDG_CONFIG_HOME`. On that last point, this plugin writes the fixed
-path `~/.config/anon/magpie.json` from 0003, while anon's reader honours a
-non-empty `XDG_CONFIG_HOME` first, as it does for its other config files.
-If the two diverge, anon will not see the file Magpie wrote; resolving how
-the plugin finds the folder then is the open question recorded in 0003.
+that remains an open question in 0003). The config folder question is
+resolved (0003, revised): this plugin writes the fixed path
+`~/.config/anon/magpie.json`, because the plugin module runs in moejs with
+only a `console` global installed by Magpie and cannot read
+`XDG_CONFIG_HOME` itself. Anon's reader resolves
+`$XDG_CONFIG_HOME/anon/magpie.json` first and falls back to
+`~/.config/anon/magpie.json` when the XDG file is absent (an existing but
+invalid XDG file is an error, not a fall-through), so either placement is
+found.
 
 The shape of `magpie.json` itself is also still open in 0003. anon's reader
 (`src/runtime/magpie/`) is therefore tolerant: it accepts `baseUrl` (or

@@ -32,7 +32,7 @@ export interface LoadMagpieConfigOptions {
 }
 
 /**
- * The default Magpie config path: `$XDG_CONFIG_HOME/anon/magpie.json` when
+ * The primary Magpie config path: `$XDG_CONFIG_HOME/anon/magpie.json` when
  * `XDG_CONFIG_HOME` is non-empty, otherwise `~/.config/anon/magpie.json`
  * (the canonical path in 0003).
  */
@@ -46,6 +46,25 @@ export function magpieConfigPath(
       ? xdg
       : join(home, ".config");
   return join(configHome, "anon", "magpie.json");
+}
+
+/**
+ * Candidate Magpie config paths in priority order: the XDG path first, then
+ * the canonical `~/.config/anon/magpie.json` as a fallback (deduplicated).
+ *
+ * The fallback exists because the Magpie plugin writes the canonical path
+ * (its moejs module cannot read the environment to conditionalize the
+ * path), while an XDG-configured deployment may place the file under
+ * `$XDG_CONFIG_HOME`. Reading tries candidates in order and uses the first
+ * file that exists.
+ */
+export function magpieConfigPaths(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string,
+): string[] {
+  const primary = magpieConfigPath(env, home);
+  const fallback = join(home, ".config", "anon", "magpie.json");
+  return primary === fallback ? [primary] : [primary, fallback];
 }
 
 const MODEL_PROTOCOLS: readonly ModelProtocol[] = [
@@ -223,25 +242,13 @@ function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Load and validate `magpie.json`. A missing file means anon is not
- * connected to Magpie and yields `null`; unreadable files, invalid JSON,
- * and schema-invalid content throw a {@link MagpieConfigError} naming the
- * path.
- */
-export async function loadMagpieConfig(
-  options: LoadMagpieConfigOptions = {},
-): Promise<MagpieConfig | null> {
-  const env = options.env ?? process.env;
-  const home = options.home ?? homedir();
-  const path = options.path ?? magpieConfigPath(env, home);
-
+async function loadFromPath(path: string): Promise<MagpieConfig | undefined> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
-      return null;
+      return undefined;
     }
     throw new MagpieConfigError([
       `could not read Magpie config at ${path}: ${errorDetail(error)}`,
@@ -268,6 +275,33 @@ export async function loadMagpieConfig(
     }
     throw error;
   }
+}
+
+/**
+ * Load and validate `magpie.json`. With no explicit path, candidates from
+ * {@link magpieConfigPaths} are tried in order (XDG path first, then the
+ * canonical `~/.config` fallback) and the first existing file wins; an
+ * existing but invalid file throws instead of falling through. No file at
+ * any candidate means anon is not connected to Magpie and yields `null`;
+ * unreadable files and invalid JSON throw a {@link MagpieConfigError}
+ * naming the path.
+ */
+export async function loadMagpieConfig(
+  options: LoadMagpieConfigOptions = {},
+): Promise<MagpieConfig | null> {
+  const env = options.env ?? process.env;
+  const home = options.home ?? homedir();
+  const paths =
+    options.path !== undefined
+      ? [options.path]
+      : magpieConfigPaths(env, home);
+  for (const path of paths) {
+    const config = await loadFromPath(path);
+    if (config !== undefined) {
+      return config;
+    }
+  }
+  return null;
 }
 
 /**

@@ -3,6 +3,7 @@ export {
   MagpieConfigError,
   loadMagpieConfig,
   magpieConfigPath,
+  magpieConfigPaths,
   parseMagpieConfig,
   magpieConfigToModelEndpoints,
 } from "./load.ts";

@@ -19,6 +19,7 @@ test("runtime barrel re-exports the implemented layers unambiguously", () => {
   expect(typeof runtime.providerConfigToModelEndpoints).toBe("function");
   expect(typeof runtime.listReachableModels).toBe("function");
   expect(typeof runtime.parseMagpieConfig).toBe("function");
+  expect(typeof runtime.magpieConfigPaths).toBe("function");
   expect(typeof runtime.loadMagpieConfig).toBe("function");
   expect(typeof runtime.createMagpieWatcher).toBe("function");
   expect(typeof runtime.magpieConfigToModelEndpoints).toBe("function");
