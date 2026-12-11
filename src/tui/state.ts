@@ -7,15 +7,6 @@ import type {
   WorkerRef,
 } from "../protocol/index.ts";
 
-/** A single key press, already decoded from terminal bytes (see `terminal.ts`). */
-export type TuiKey =
-  | { type: "char"; text: string }
-  | { type: "enter" }
-  | { type: "backspace" }
-  | { type: "ctrl-c" }
-  | { type: "ctrl-l" }
-  | { type: "other" };
-
 /** Options accepted by {@link TuiSessionClient.subscribeEvents}. */
 export interface TuiSubscribeEventsOptions {
   onError?: (error: unknown) => void;
@@ -86,9 +77,9 @@ function errorMessage(error: unknown): string {
 
 /**
  * Pure TUI state machine: no terminal IO. Events arrive through
- * `handleEvent`, keys through `handleKey`, and the current screen is the
- * deterministic `render()` output. Change listeners let a terminal driver
- * re-render without polling.
+ * `handleEvent`; rendering (OpenTUI/React) subscribes to change
+ * notifications. This is the same state the old hand-rolled driver
+ * used, minus byte-level key decoding (OpenTUI owns the terminal).
  */
 export class TuiApp {
   sessionId: string | undefined = undefined;
@@ -97,10 +88,10 @@ export class TuiApp {
   workers: Map<string, WorkerView> = new Map();
   /** Streamed worker output, accumulated per worker; not shown in the transcript. */
   workerOutputs: Map<string, string> = new Map();
-  input = "";
   busy = false;
-  quit = false;
   status = "connecting";
+  /** Whether folded system/tool lines render expanded (ctrl-o toggles). */
+  expanded = false;
 
   readonly #deps: TuiAppDeps;
   #subscription: { unsubscribe(): Promise<void> } | undefined = undefined;
@@ -113,7 +104,7 @@ export class TuiApp {
     this.#deps = deps;
   }
 
-  /** Register an extra change listener; returns a function that removes it. */
+  /** Register a change listener; returns a function that removes it. */
   addChangeListener(fn: () => void): () => void {
     this.#listeners.add(fn);
     return () => {
@@ -139,6 +130,20 @@ export class TuiApp {
     if (subscription !== undefined) {
       await subscription.unsubscribe();
     }
+  }
+
+  toggleExpanded(): void {
+    this.expanded = !this.expanded;
+    this.#notify();
+  }
+
+  /** Rough context estimate (chars/4 over the transcript) for the status bar. */
+  estimateContextTokens(): number {
+    let chars = 0;
+    for (const line of this.transcript) {
+      chars += line.text.length;
+    }
+    return Math.ceil(chars / 4);
   }
 
   handleEvent(event: ProtocolEvent): void {
@@ -248,92 +253,16 @@ export class TuiApp {
     this.#notify();
   }
 
-  handleKey(key: TuiKey): void {
-    switch (key.type) {
-      case "char": {
-        this.input += key.text;
-        break;
-      }
-      case "backspace": {
-        this.input = this.input.slice(0, -1);
-        break;
-      }
-      case "ctrl-c": {
-        this.quit = true;
-        break;
-      }
-      case "ctrl-l": {
-        break;
-      }
-      case "enter": {
-        this.#submit();
-        break;
-      }
-      case "other": {
-        break;
-      }
-    }
-    this.#notify();
-  }
-
-  /** Elapsed time for a worker; terminal workers freeze at their last update. */
-  elapsedOf(worker: WorkerView): string {
-    const terminal =
-      worker.state === "done" || worker.state === "failed" || worker.state === "timed_out";
-    const endMs = terminal ? worker.lastMs : this.#nowMs();
-    return formatElapsed(endMs - worker.originMs);
-  }
-
   /**
-   * Render the screen as plain lines (no ANSI). Each line is truncated to
-   * `width`. When `height >= 4`, at most `height` lines are returned: the
-   * transcript is truncated from the top first.
+   * Submit one user message. Returns true when accepted (not busy, not
+   * blank, session ready). Busy clears on `assistant.completed`, or
+   * with a system line if the send settles without one.
    */
-  render(width = 80, height = 24): string[] {
-    const safeWidth = Math.max(0, Math.trunc(width));
-    const safeHeight = Math.max(0, Math.trunc(height));
-    if (safeHeight === 0) {
-      return [];
-    }
-    const promptLine = `> ${this.input}`;
-    const header = `anon — ${this.sessionId !== undefined ? this.sessionId.slice(0, 8) : "no session"} [${this.busy ? "running" : this.status}]`;
-    const workerLines: string[] =
-      this.workers.size === 0
-        ? ["(no workers)"]
-        : [...this.workers.values()].map(
-            (worker) =>
-              `* ${worker.workItemId.slice(0, 8)} ${worker.kind}${worker.harness ? `/${worker.harness}` : ""} ${worker.modelId ?? "-"} ${worker.state} ${this.elapsedOf(worker)}`,
-          );
-    const fixedLines = 1 + workerLines.length + 1 + 1;
-    const transcriptCapacity = Math.max(0, safeHeight - fixedLines);
-    const transcriptLines = (
-      transcriptCapacity === 0
-        ? []
-        : this.transcript.slice(this.transcript.length - transcriptCapacity)
-    ).map((line) => {
-      if (line.kind === "user") {
-        return `> ${line.text}`;
-      }
-      if (line.kind === "system") {
-        return `# ${line.text}`;
-      }
-      return line.text;
-    });
-    let lines = [header, ...workerLines, "---", ...transcriptLines, promptLine];
-    if (lines.length > safeHeight) {
-      // Tiny heights: keep the header and the input prompt.
-      lines = [...lines.slice(0, safeHeight - 1), promptLine];
-    }
-    return lines.map((line) => line.slice(0, safeWidth));
-  }
-
-  #submit(): void {
-    if (this.busy || this.input.trim() === "" || this.sessionId === undefined) {
-      return;
+  submitText(text: string): boolean {
+    if (this.busy || text.trim() === "" || this.sessionId === undefined) {
+      return false;
     }
     const sessionId = this.sessionId;
-    const text = this.input;
-    this.input = "";
     this.transcript.push({ kind: "user", text });
     this.busy = true;
     const submissionId = ++this.#submissionCounter;
@@ -344,13 +273,12 @@ export class TuiApp {
       result = this.#deps.client.sendMessage(sessionId, { content: text });
     } catch (error) {
       this.#handleSendFailure(submissionId, error);
-      return;
+      this.#notify();
+      return true;
     }
+    this.#notify();
     void result.then(
       () => {
-        // Busy is normally cleared by assistant.completed. The server's
-        // send awaits the run, so a resolution without a completion means
-        // the run ended without one.
         if (this.#completedSubmissions.has(submissionId)) {
           return;
         }
@@ -368,6 +296,15 @@ export class TuiApp {
         this.#handleSendFailure(submissionId, error);
       },
     );
+    return true;
+  }
+
+  /** Elapsed time for a worker; terminal workers freeze at their last update. */
+  elapsedOf(worker: WorkerView): string {
+    const terminal =
+      worker.state === "done" || worker.state === "failed" || worker.state === "timed_out";
+    const endMs = terminal ? worker.lastMs : this.#nowMs();
+    return formatElapsed(endMs - worker.originMs);
   }
 
   #handleSendFailure(submissionId: number, error: unknown): void {

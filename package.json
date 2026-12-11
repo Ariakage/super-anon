@@ -14,9 +14,13 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.14.0"
+    "@agentclientprotocol/sdk": "^2.14.0",
+    "@opentui/core": "^0.9.17",
+    "@opentui/react": "^0.9.17",
+    "react": "^19.3.1"
   }
 }

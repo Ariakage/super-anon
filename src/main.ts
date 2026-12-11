@@ -2,7 +2,7 @@
 import { runChannels } from "./channels/index.ts";
 import { runCli } from "./cli/index.ts";
 import { runServe } from "./server/index.ts";
-import { runTui } from "./tui/index.ts";
+import { runTui } from "./tui/index.tsx";
 
 const USAGE = `Usage: anon <command> [options]
 

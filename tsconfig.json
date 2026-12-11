@@ -16,8 +16,10 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "@opentui/react",
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "integrations/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx", "integrations/**/*.ts"],
   "exclude": ["node_modules"]
 }
