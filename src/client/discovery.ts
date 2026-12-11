@@ -77,7 +77,7 @@ export async function discoverServer(
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return null;
   }
-  const record: Record<string, unknown> = parsed;
+  const record = parsed as Record<string, unknown>;
   const pid = record["pid"];
   const port = record["port"];
   const token = record["token"];
