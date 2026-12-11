@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isProtocolEvent } from "../src/protocol/index.ts";
+import { ChannelsConfigError, isProtocolEvent } from "../src/protocol/index.ts";
 import type { ProtocolEvent } from "../src/protocol/index.ts";
 import {
   SessionService,
@@ -1151,6 +1151,23 @@ describe("model admin routes", () => {
       ] as never,
       deleteMemory: async (id: string) => id === "mem1",
       exportMemoryMarkdown: async () => "# Long-term memory\n\n- Aurora launch moved to Friday\n",
+      getChannels: async () => ({
+        status: {
+          telegram: { configured: true, allowChatIds: ["42"] },
+          lark: { configured: false },
+        },
+        path: "/x/channels.json",
+      }),
+      saveChannels: async (input) => {
+        const candidate = input as { telegram?: { botToken?: string } };
+        if (candidate.telegram?.botToken === "bad-token") {
+          throw new ChannelsConfigError(["telegram.botToken is required"]);
+        }
+        return {
+          telegram: { configured: candidate.telegram !== undefined },
+          lark: { configured: false },
+        };
+      },
     };
     const app = createSessionApp({
       service,
@@ -1248,6 +1265,36 @@ describe("model admin routes", () => {
     expect(await del?.json()).toEqual({ deleted: true });
     const delMissing = await handler(authed("/admin/memory/nope", { method: "DELETE" }));
     expect(await delMissing?.json()).toEqual({ deleted: false });
+  });
+
+  test("channels get/put routes return secret-free status", async () => {
+    const { handler } = makeAdminHandler();
+    const got = await handler(authed("/admin/channels"));
+    expect(got?.status).toBe(200);
+    const gotBody = await got?.json();
+    expect(gotBody).toEqual({
+      status: {
+        telegram: { configured: true, allowChatIds: ["42"] },
+        lark: { configured: false },
+      },
+      path: "/x/channels.json",
+    });
+    expect(JSON.stringify(gotBody)).not.toContain("botToken");
+
+    const put = await handler(
+      authed("/admin/channels", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ telegram: { botToken: "123:abc", allowUserIds: ["7"] } }),
+      }),
+    );
+    expect(put?.status).toBe(200);
+    expect(await put?.json()).toEqual({
+      status: { telegram: { configured: true }, lark: { configured: false } },
+    });
+
+    const unauth = await handler(new Request(`${BASE}/admin/channels`));
+    expect(unauth?.status).toBe(401);
   });
 
   test("admin routes 404 when no admin is configured", async () => {

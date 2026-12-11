@@ -1,4 +1,13 @@
-import type { AcpHarnessConfig } from "../protocol/index.ts";
+import {
+  ChannelsConfigError,
+  parseChannelsConfig,
+  redactChannelsConfig,
+  type AcpHarnessConfig,
+  type ChannelsConfigWire,
+  type ChannelsStatusWire,
+} from "../protocol/index.ts";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   buildCandidates,
   createAcpWorkerRunner,
@@ -68,6 +77,8 @@ export interface CompositionDeps {
   settingsPath?: string;
   /** When set, the model registry is reloaded from this file at the start of every run. */
   registryPath?: string;
+  /** Channels config file backing the admin channels routes. */
+  channelsPath?: string;
   /** Explicit endpoint override for the Router model (tests, embeddings). */
   routerEndpoint?: ModelEndpoint;
   /** Worker runner override (tests); defaults to the native runner. */
@@ -344,12 +355,98 @@ export interface ModelAdminApi {
   listMemory(scope?: MemoryScope): Promise<readonly MemoryRecord[]>;
   deleteMemory(id: string): Promise<boolean>;
   exportMemoryMarkdown(scope?: MemoryScope): Promise<string>;
+  /** Secret-free channel status (configured flags + allowlists) and file path. */
+  getChannels(): Promise<{ status: ChannelsStatusWire; path: string }>;
+  /**
+   * Validate and save channels config (0600). An empty/missing secret
+   * field in a present section keeps the previously saved secret;
+   * omitting a section removes it. Applies when `anon channels`
+   * next starts.
+   */
+  saveChannels(input: unknown): Promise<ChannelsStatusWire>;
+}
+
+/** `$XDG_CONFIG_HOME/anon/channels.json`, else `~/.config/anon/channels.json` (mirrors the channels zone helper). */
+function defaultChannelsPath(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = homedir(),
+): string {
+  const xdg = env["XDG_CONFIG_HOME"];
+  const configHome =
+    xdg !== undefined && xdg.trim().length > 0 ? xdg : join(home, ".config");
+  return join(configHome, "anon", "channels.json");
+}
+
+async function loadChannelsForAdmin(path: string): Promise<ChannelsConfigWire> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return {};
+    }
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new ChannelsConfigError([`invalid JSON in channels config at ${path}`]);
+  }
+  return parseChannelsConfig(parsed);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Merge a save payload onto the stored config: a present section
+ * whose secret field is empty/missing keeps the stored secret (the
+ * WebUI never receives saved secrets, so forms submit blanks to mean
+ * "unchanged"); omitted sections are dropped.
+ */
+function mergeChannelSecrets(
+  input: unknown,
+  existing: ChannelsConfigWire,
+): unknown {
+  if (!isPlainRecord(input)) {
+    return input;
+  }
+  const merged: Record<string, unknown> = { ...input };
+  const telegram: unknown = input["telegram"];
+  if (
+    isPlainRecord(telegram) &&
+    existing.telegram !== undefined &&
+    (typeof telegram["botToken"] !== "string" || telegram["botToken"].trim() === "")
+  ) {
+    merged["telegram"] = { ...telegram, botToken: existing.telegram.botToken };
+  }
+  const lark: unknown = input["lark"];
+  if (isPlainRecord(lark) && existing.lark !== undefined) {
+    const next: Record<string, unknown> = { ...lark };
+    if (typeof next["appSecret"] !== "string" || next["appSecret"].trim() === "") {
+      next["appSecret"] = existing.lark.appSecret;
+    }
+    if (typeof next["appId"] !== "string" || next["appId"].trim() === "") {
+      next["appId"] = existing.lark.appId;
+    }
+    merged["lark"] = next;
+  }
+  return merged;
 }
 
 export function createModelAdmin(deps: CompositionDeps & {
   settingsPath: string;
   registryPath: string;
+  channelsPath?: string;
 }): ModelAdminApi {
+  const channelsPath = deps.channelsPath ?? defaultChannelsPath();
   const providerConfig = deps.providerConfig ?? { endpoints: [] };
   const magpieConfig = deps.magpieConfig ?? null;
   const requireMemoryStore = (): MemoryStore => {
@@ -410,6 +507,25 @@ export function createModelAdmin(deps: CompositionDeps & {
     async exportMemoryMarkdown(scope?: MemoryScope) {
       return requireMemoryStore().exportMarkdown(scope);
     },
+    async getChannels() {
+      return {
+        status: redactChannelsConfig(await loadChannelsForAdmin(channelsPath)),
+        path: channelsPath,
+      };
+    },
+    async saveChannels(input: unknown) {
+      const existing = await loadChannelsForAdmin(channelsPath);
+      const validated = parseChannelsConfig(mergeChannelSecrets(input, existing));
+      await mkdir(dirname(channelsPath), { recursive: true });
+      const temporary = `${channelsPath}.tmp-${process.pid}`;
+      await writeFile(temporary, `${JSON.stringify(validated, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      await rename(temporary, channelsPath);
+      await chmod(channelsPath, 0o600);
+      return redactChannelsConfig(validated);
+    },
   };
 }
 
@@ -423,6 +539,11 @@ export async function createDefaultComposition(): Promise<{
   const registryPath = deps.registryPath ?? modelRegistryPath(process.env, homedir());
   return {
     runner: createComposedSessionRunner(deps),
-    admin: createModelAdmin({ ...deps, settingsPath, registryPath }),
+    admin: createModelAdmin({
+      ...deps,
+      settingsPath,
+      registryPath,
+      channelsPath: deps.channelsPath ?? defaultChannelsPath(),
+    }),
   };
 }

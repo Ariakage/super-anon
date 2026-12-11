@@ -10,6 +10,8 @@ import {
   openChannelStore,
   parseChannelsConfig,
   loadChannelsConfig,
+  redactChannelsConfig,
+  saveChannelsConfig,
   ChannelsConfigError,
   allowlistsFromConfig,
   defaultAnonDbPath,
@@ -668,6 +670,32 @@ describe("channels config", () => {
     }
     expect(caught.message).toContain(path);
     expect(caught.issues.join("; ")).toContain("telegram.botToken is required");
+  });
+
+  test("redactChannelsConfig drops secrets and keeps configured/allowlists", () => {
+    const status = redactChannelsConfig({
+      telegram: { botToken: "secret-token", allowChatIds: ["42"] },
+      lark: { appId: "cli_abcdef", appSecret: "shh", region: "feishu" },
+    });
+    expect(status.telegram).toEqual({ configured: true, allowChatIds: ["42"] });
+    expect(status.lark.configured).toBe(true);
+    expect(status.lark.appIdTail).toBe("cdef");
+    expect(status.lark.region).toBe("feishu");
+    expect(JSON.stringify(status)).not.toContain("secret-token");
+    expect(JSON.stringify(status)).not.toContain("shh");
+    expect(redactChannelsConfig({})).toEqual({
+      telegram: { configured: false },
+      lark: { configured: false },
+    });
+  });
+
+  test("saveChannelsConfig writes 0600 and round-trips through load", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "anon-channels-"));
+    tempDirs.push(dir);
+    const path = join(dir, "channels.json");
+    await saveChannelsConfig(path, { telegram: { botToken: "t" } });
+    const loaded = await loadChannelsConfig({ path });
+    expect(loaded.telegram?.botToken).toBe("t");
   });
 });
 

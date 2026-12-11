@@ -59,11 +59,63 @@ const effortSchema = t.Union([
   t.Literal("max"),
 ]);
 
+const acpHarnessSchema = t.Object(
+  {
+    command: t.Array(t.String()),
+    cwd: t.Optional(t.String()),
+    permission: t.Optional(t.Union([t.Literal("deny"), t.Literal("allow")])),
+  },
+  { additionalProperties: false },
+);
+
 const settingsBodySchema = t.Object(
   {
     routerModel: t.Optional(t.String()),
     defaultEffort: t.Optional(effortSchema),
     modelEfforts: t.Optional(t.Record(t.String(), effortSchema)),
+    acpHarnesses: t.Optional(t.Record(t.String(), acpHarnessSchema)),
+    watchdog: t.Optional(
+      t.Object(
+        {
+          idleTimeoutMs: t.Optional(t.Number()),
+          maxRunMs: t.Optional(t.Number()),
+          intervalMs: t.Optional(t.Number()),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+);
+
+const stringListSchema = t.Array(t.String());
+
+const channelsBodySchema = t.Object(
+  {
+    telegram: t.Optional(
+      t.Object(
+        {
+          botToken: t.Optional(t.String()),
+          allowChatIds: t.Optional(stringListSchema),
+          allowUserIds: t.Optional(stringListSchema),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    lark: t.Optional(
+      t.Object(
+        {
+          appId: t.Optional(t.String()),
+          appSecret: t.Optional(t.String()),
+          region: t.Optional(
+            t.Union([t.Literal("feishu"), t.Literal("lark")]),
+          ),
+          allowChatIds: t.Optional(stringListSchema),
+          allowUserIds: t.Optional(stringListSchema),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
@@ -531,6 +583,14 @@ export function createSessionApp(deps: SessionAppDeps) {
         deleted: await requireAdmin().deleteMemory(pathSegmentAt(path, 2)),
       }),
       { params: idParams },
+    )
+    .get("/admin/channels", async () => requireAdmin().getChannels())
+    .put(
+      "/admin/channels",
+      async ({ body }) => ({
+        status: await requireAdmin().saveChannels(body),
+      }),
+      { body: channelsBodySchema },
     )
     .get("/", () => serveWebUiPage())
     .get("/index.html", () => serveWebUiPage())

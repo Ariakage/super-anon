@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,7 +13,11 @@ import {
   type RouterEventInput,
   type WorkerRunner,
 } from "../src/runtime/index.ts";
-import { acpRunnerFromConfig, createComposedSessionRunner } from "../src/server/index.ts";
+import {
+  acpRunnerFromConfig,
+  createComposedSessionRunner,
+  createModelAdmin,
+} from "../src/server/index.ts";
 import type { WorkerWorkItem } from "../src/runtime/index.ts";
 
 const providerConfig: ProviderConfig = {
@@ -388,6 +392,45 @@ describe("createComposedSessionRunner", () => {
       } else {
         process.env["FAKE_ACP_MODE"] = previous;
       }
+    }
+  });
+
+  test("channels admin: blank secrets keep saved ones; status is redacted; file is 0600", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "anon-channels-admin-"));
+    try {
+      const channelsPath = join(dir, "channels.json");
+      const admin = createModelAdmin({
+        settingsPath: join(dir, "settings.json"),
+        registryPath: join(dir, "models.json"),
+        channelsPath,
+      });
+
+      expect((await admin.getChannels()).status.telegram.configured).toBe(false);
+
+      const saved = await admin.saveChannels({
+        telegram: { botToken: "tok-123", allowChatIds: ["42"] },
+      });
+      expect(saved.telegram).toEqual({ configured: true, allowChatIds: ["42"] });
+      expect(JSON.stringify(saved)).not.toContain("tok-123");
+      expect((await stat(channelsPath)).mode & 0o777).toBe(0o600);
+
+      // Blank secret in a present section keeps the stored token.
+      await admin.saveChannels({
+        telegram: { botToken: "", allowChatIds: ["43"] },
+      });
+      const onDisk = JSON.parse(await readFile(channelsPath, "utf8")) as {
+        telegram: { botToken: string; allowChatIds: string[] };
+      };
+      expect(onDisk.telegram.botToken).toBe("tok-123");
+      expect(onDisk.telegram.allowChatIds).toEqual(["43"]);
+
+      // A section with no stored secret to keep is rejected, file untouched.
+      await expect(
+        admin.saveChannels({ lark: { appId: "cli_x", appSecret: "" } }),
+      ).rejects.toThrow(/lark\.appSecret/);
+      expect((await admin.getChannels()).status.telegram.configured).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

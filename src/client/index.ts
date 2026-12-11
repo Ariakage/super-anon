@@ -3,6 +3,8 @@ import { isProtocolEvent } from "../protocol/index.ts";
 import type {
   AnonSettings,
   CancelSessionResponse,
+  ChannelsConfigWire,
+  ChannelsStatusWire,
   CreateSessionRequest,
   CreateSessionResponse,
   GetSessionStateResponse,
@@ -41,6 +43,8 @@ import type { SessionApp } from "../server/app.ts";
  * - `GET    /admin/memory[?scopeKind=&scopeId=]`                    -> `{ memories }`
  * - `DELETE /admin/memory/:id`                                     -> `{ deleted }`
  * - `GET    /admin/memory.md[?scopeKind=&scopeId=]`                 -> Markdown text
+ * - `GET    /admin/channels`                                       -> `{ status, path }` (secret-free)
+ * - `PUT    /admin/channels`                body ChannelsConfigWire -> `{ status }`
  * - `WS     /sessions/:id/events?token=<token>` (token URL-encoded) streams
  *   ProtocolEvent JSON messages; the base URL scheme maps http->ws,
  *   https->wss (ws/wss bases are kept as-is).
@@ -391,6 +395,47 @@ export class SessionClient {
     return this.#invoke(
       this.#api.admin.memory({ id: encodeURIComponent(id) }).delete(),
     );
+  }
+
+  /** Secret-free channel status (configured flags + allowlists) and config path. */
+  async getChannels(): Promise<{ status: ChannelsStatusWire; path: string }> {
+    return this.#invoke(this.#api.admin.channels.get());
+  }
+
+  /**
+   * Replace channels config (validated server-side, saved 0600).
+   * Empty secret fields keep the previously saved secrets; omitted
+   * sections are removed. Applies when `anon channels` next starts.
+   */
+  async saveChannels(
+    config: ChannelsConfigWire,
+  ): Promise<{ status: ChannelsStatusWire }> {
+    const body: Record<string, unknown> = {};
+    if (config.telegram !== undefined) {
+      body["telegram"] = {
+        botToken: config.telegram.botToken,
+        ...(config.telegram.allowChatIds !== undefined
+          ? { allowChatIds: [...config.telegram.allowChatIds] }
+          : {}),
+        ...(config.telegram.allowUserIds !== undefined
+          ? { allowUserIds: [...config.telegram.allowUserIds] }
+          : {}),
+      };
+    }
+    if (config.lark !== undefined) {
+      body["lark"] = {
+        appId: config.lark.appId,
+        appSecret: config.lark.appSecret,
+        ...(config.lark.region !== undefined ? { region: config.lark.region } : {}),
+        ...(config.lark.allowChatIds !== undefined
+          ? { allowChatIds: [...config.lark.allowChatIds] }
+          : {}),
+        ...(config.lark.allowUserIds !== undefined
+          ? { allowUserIds: [...config.lark.allowUserIds] }
+          : {}),
+      };
+    }
+    return this.#invoke(this.#api.admin.channels.put(body));
   }
 
   /**
