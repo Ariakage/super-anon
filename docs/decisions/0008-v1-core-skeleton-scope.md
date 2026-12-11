@@ -5,7 +5,7 @@
 
 ## Context
 
-The architecture spans two surfaces, two kinds of team members, model selection, the Magpie integration, and memory. The user chose to get the core skeleton working first and to plan the rest in order.
+The architecture spans two surfaces, two kinds of team members, two model backends, model selection, and memory. The user chose to get the core skeleton working first and to plan the rest in order.
 
 ## Decision
 
@@ -13,7 +13,7 @@ The architecture spans two surfaces, two kinds of team members, model selection,
   - the native agent loop;
   - ACP delegation;
   - the model-selection MCP;
-  - the Magpie integration in connect-only mode ([0003](0003-connect-to-magpie-as-an-agent.md)).
+  - both model backends: the Magpie integration in connect-only mode ([0003](0003-connect-to-magpie-as-an-agent.md)) and direct provider APIs ([0009](0009-model-access-magpie-first.md)).
 - **Next stage**: the `Anon` chat service with WeChat, Lark, and Telegram, and full team dispatch.
 - **Not yet scheduled**: long-term memory.
 

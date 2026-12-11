@@ -108,7 +108,7 @@ Scope per phase follows [0008](../decisions/0008-v1-core-skeleton-scope.md); the
 
 | Phase | Scope |
 | --- | --- |
-| v1: core skeleton | Native agent loop, ACP delegation, the model-selection MCP, and the Magpie integration in connect-only mode, delivered through the `anon` CLI |
+| v1: core skeleton | Native agent loop, ACP delegation, the model-selection MCP, and both model backends (Magpie in connect-only mode, direct provider APIs), delivered through the `anon` CLI |
 | Next stage | `Anon` chat service with WeChat, Lark, and Telegram; full team dispatch |
 | Not yet scheduled | Long-term memory |
 
@@ -116,7 +116,7 @@ Scope per phase follows [0008](../decisions/0008-v1-core-skeleton-scope.md); the
 
 These are undecided. Each gets its own decision record once settled.
 
-- Which of the Magpie gateway's compatible APIs anon speaks, which providers it supports directly, and when the direct path lands.
+- Which of the Magpie gateway's compatible APIs anon speaks, and which providers it supports directly in v1.
 - The anon configuration file that Magpie writes: its path, format, and keys, and whether anon reloads it while running.
 - Where the Magpie plugin is published and under which name, whether it needs a runtime part, and the minimum Magpie version.
 - How the model chosen through the model-selection MCP is used in v1: switching the current loop's model, or running a native sub-agent on it.

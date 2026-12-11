@@ -11,6 +11,7 @@ anon needs models for its own loop, for native sub-agents, and for model selecti
 
 - Magpie comes first: when anon is connected to Magpie, it sends model requests through the Magpie gateway with its dedicated key and chooses among the models in the catalog Magpie syncs.
 - When anon is not connected to Magpie, users can configure provider API keys directly.
+- Both backends are part of v1 ([0008](0008-v1-core-skeleton-scope.md)).
 
 ## Consequences
 
@@ -21,5 +22,5 @@ anon needs models for its own loop, for native sub-agents, and for model selecti
 ## Open questions
 
 - Which of the gateway's compatible APIs anon speaks.
-- Which providers anon supports directly, and when the direct path lands.
+- Which providers anon supports directly in v1.
 - Whether directly configured providers stay available while anon is connected to Magpie.

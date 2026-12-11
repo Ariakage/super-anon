@@ -24,8 +24,9 @@ Status values: `todo`, `in progress`, `blocked`, `done` (verified).
 | V1-05 | `anon` CLI: an interactive session and subcommands on top of the loop | V1-04 | todo |
 | V1-06 | ACP delegation: start third-party harnesses as ACP agents, decide their permission requests under anon's rules, collect results, and own each process's lifecycle | V1-03 | todo |
 | V1-07 | Model registry: per-model benchmark scores (coding, math, reasoning, SWE-bench, ...) plus cost and latency | V1-01 | todo |
-| V1-08 | Model-selection MCP: rank the reachable models on registry scores and online benchmark lookup | V1-03, V1-07, V1-09 | todo |
+| V1-08 | Model-selection MCP: rank the models reachable through Magpie or direct providers on registry scores and online benchmark lookup | V1-03, V1-07, V1-09, V1-10 | todo |
 | V1-09 | Magpie agent plugin in connect-only mode: `magpie.agent` in `package.json` and the agent definition, added from local JSON or the Hub; anon reads the gateway address, dedicated key, and model catalog that Magpie writes, and disconnecting restores the previous configuration | V1-02 | todo |
+| V1-10 | Direct provider backend: provider API keys configured in anon, used when anon is not connected to Magpie | V1-02 | todo |
 
 ### Next stage
 
@@ -36,7 +37,6 @@ Status values: `todo`, `in progress`, `blocked`, `done` (verified).
 
 ### Not yet scheduled
 
-- Direct provider APIs as a model backend when anon is not connected to Magpie ([0009](decisions/0009-model-access-magpie-first.md)).
 - Long-term memory shared across sessions ([0007](decisions/0007-shared-long-term-memory.md)).
 
 ## Checkpoints
