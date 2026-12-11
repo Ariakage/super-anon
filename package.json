@@ -9,10 +9,14 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "check": "bun run typecheck && bun run test"
+    "check": "bun run typecheck && bun run test",
+    "test:acp-acceptance": "ANON_ACP_ACCEPTANCE=1 bun test test/acp-acceptance.test.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.14.0"
   }
 }

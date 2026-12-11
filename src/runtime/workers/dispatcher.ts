@@ -70,8 +70,10 @@ function isValidWorkerFailure(value: unknown): value is WorkerFailure {
   );
 }
 
-function workerRefFor(item: WorkerWorkItem): WorkerRef {
-  return item.kind === "native" ? { kind: "native" } : { kind: "acp", harness: "acp" };
+function workerRefFor(item: WorkerWorkItem, runner?: WorkerRunner): WorkerRef {
+  return item.kind === "native"
+    ? { kind: "native" }
+    : { kind: "acp", harness: runner?.harness ?? "acp" };
 }
 
 function resolveWorkerLimits(partial: Partial<WorkerLimits> | undefined): WorkerLimits {
@@ -311,7 +313,7 @@ export class WorkerDispatcher {
       this.#sink.publish({
         type: "worker.queued",
         workItemId: item.id,
-        worker: workerRefFor(item),
+        worker: workerRefFor(item, this.#runnerFor(item)),
         ...(item.modelId !== undefined ? { modelId: item.modelId } : {}),
       });
     }
@@ -399,7 +401,7 @@ export class WorkerDispatcher {
     this.#sink.publish({
       type: "worker.started",
       workItemId: item.id,
-      worker: workerRefFor(item),
+      worker: workerRefFor(item, runner),
       ...(item.modelId !== undefined ? { modelId: item.modelId } : {}),
       startedAt: this.#now().toISOString(),
     });

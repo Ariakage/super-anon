@@ -47,6 +47,8 @@ export type WorkerRunnerOutcome =
  */
 export interface WorkerRunner {
   readonly kind: WorkerKind;
+  /** Harness name for ACP runners, carried by Worker events. */
+  readonly harness?: string;
   run(item: WorkerWorkItem, context: WorkerRunContext): Promise<WorkerRunnerOutcome>;
 }
 
