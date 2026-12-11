@@ -73,7 +73,7 @@ flowchart TB
 
 ([0012](../decisions/0012-resident-local-service.md))
 
-- `anon serve` hosts the runtime. It exposes the Session API over HTTP and the event stream over WebSocket on `Bun.serve`, and serves the WebUI's pages.
+- `anon serve` hosts the runtime. It exposes the Session API over HTTP and the event stream over WebSocket with **Elysia** on Bun ([0015](../decisions/0015-webui-stack.md) revisit path, executed 2026-12-11), and serves the WebUI's pages.
 - It listens on `127.0.0.1` only and requires, on every request, a random token generated at each start. It also checks `Host` and `Origin`, and never logs the token.
 - Sessions live in the service, so several frontends can follow one session, and a frontend can exit and come back to a running session.
 
