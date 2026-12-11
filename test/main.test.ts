@@ -12,8 +12,14 @@ describe("anon entry point", () => {
     }
   });
 
-  test("serve is handed to src/server/ (not implemented until V1-15)", async () => {
-    await expect(main(["serve"])).rejects.toThrow(/V1-15/);
+  test("serve is handed to src/server/ (its --help shows usage there)", async () => {
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(main(["serve", "--help"])).rejects.toThrow(/Usage: anon serve/);
+      await expect(main(["serve", "--nope"])).rejects.toThrow(/unknown serve argument/);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test("other commands run as a client through src/cli/ (until V1-05)", async () => {
