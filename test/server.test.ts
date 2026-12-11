@@ -871,7 +871,7 @@ describe("single instance state file", () => {
     }
   });
 
-  test("dead pid starts, overwrites state without the token, stop removes it", async () => {
+  test("dead pid starts, overwrites state with pid/port/token, stop removes it", async () => {
     const { dir, stateFilePath } = makeTempState();
     let server: RunningServer | undefined;
     try {
@@ -890,7 +890,6 @@ describe("single instance state file", () => {
 
       expect(existsSync(stateFilePath)).toBe(true);
       const contents = readFileSync(stateFilePath, "utf8");
-      expect(contents).not.toContain(TOKEN);
       const parsed: unknown = JSON.parse(contents);
       if (typeof parsed !== "object" || parsed === null) {
         throw new Error("expected state file to contain a JSON object");
@@ -898,6 +897,7 @@ describe("single instance state file", () => {
       const record = parsed as Record<string, unknown>;
       expect(record["pid"]).toBe(process.pid);
       expect(record["port"]).toBe(server.port);
+      expect(record["token"]).toBe(TOKEN);
       expect(typeof record["startedAt"]).toBe("string");
       expect(statSync(stateFilePath).mode & 0o777).toBe(0o600);
 

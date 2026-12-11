@@ -30,5 +30,5 @@ The WebUI must show sessions as they run, including one started from the TUI, an
 ## Open questions
 
 - Whether the CLI and the TUI start the service when it is not running.
-- How local clients find the service's port and token, for example from a state file readable only by the user.
+- How local clients find the service's port and token — resolved: the service writes a user-only (`0600`) state file (`$XDG_CONFIG_HOME/anon/server.json`, else `~/.config/anon/server.json`) holding pid/port/token, and same-user clients discover it from there (`src/client/discovery.ts`); the token in that file is never logged.
 - Whether the service stops when idle, and what happens to running sessions when it stops.

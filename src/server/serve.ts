@@ -13,8 +13,9 @@ import {
 /**
  * Binds the Session API handler from `./http.ts` with `Bun.serve` under
  * the 0012 security rules: `127.0.0.1` only, a random per-start token,
- * and a single instance per user tracked by a `0600` state file that
- * never contains the token.
+ * and a single instance per user tracked by a user-only (`0600`) state
+ * file carrying pid/port/token for same-user local discovery. The token
+ * is never logged.
  */
 
 export { ServerAlreadyRunningError } from "./http.ts";
@@ -160,9 +161,11 @@ async function removeStateFileIfOurs(
  * Starts the resident local service.
  *
  * Binds `127.0.0.1` (any other hostname throws), refuses to start when a
- * previous instance's pid is still alive, writes the `0600` state file
- * `{pid, port, startedAt}` (never the token) after a successful bind,
- * and logs one token-free startup line.
+ * previous instance's pid is still alive, writes the user-only (`0600`)
+ * state file `{pid, port, token, startedAt}` after a successful bind so
+ * same-user local clients can discover the service (the file is never
+ * logged, and its mode keeps the token to this user), and logs one
+ * token-free startup line.
  */
 export async function startSessionServer(
   options: ServeOptions = {},
@@ -284,6 +287,7 @@ export async function startSessionServer(
     const payload = {
       pid: process.pid,
       port: actualPort,
+      token,
       startedAt: new Date().toISOString(),
     };
     await writeFile(stateFilePath, `${JSON.stringify(payload)}\n`, {
