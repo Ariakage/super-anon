@@ -265,9 +265,10 @@ describe("ChannelRuntime gates and slow path", () => {
     expect(harness.bridge.createCount).toBe(1);
     expect(harness.bridge.sendCalls).toHaveLength(1);
     expect(harness.bridge.sendCalls[0]?.sessionId).toBe("session-1");
+    // DM: user scope (mirrored into the shared tier by the memory hooks).
     expect(harness.bridge.sendCalls[0]?.scope).toEqual({
-      kind: "chat",
-      id: "telegram:100",
+      kind: "user",
+      id: "telegram:42",
     });
     expect(harness.adapter.joined()).toBe(completed);
     for (const send of harness.adapter.sends) {

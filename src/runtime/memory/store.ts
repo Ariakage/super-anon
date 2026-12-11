@@ -21,6 +21,8 @@ export interface MemoryStore {
   }): RecordResult;
   recall(query: string, scope?: MemoryScope): string[];
   list(scope?: MemoryScope, limit?: number): MemoryRecord[];
+  /** Render all memories (optionally one scope) as Markdown for model/human reading. */
+  exportMarkdown(scope?: MemoryScope): string;
   /** Deletes by the record `uid` returned from `record()`. */
   delete(id: string): boolean;
   close(): void;
@@ -32,6 +34,7 @@ const TRUNCATED_MARKER = "…[truncated]";
 const MAX_RECALL_ENTRIES = 5;
 const MAX_RECALL_CONTENT_CHARS = 1500;
 const LOCAL_SCOPE: MemoryScope = { kind: "local", id: "local" };
+const SHARED_SCOPE: MemoryScope = { kind: "shared", id: "shared" };
 
 const MEMORY_COLUMNS =
   "rowid, uid, scope_kind, scope_id, session_id, role, content, created_at, updated_at, last_accessed_at, access_count";
@@ -94,9 +97,15 @@ function validateScope(scope: unknown): MemoryScope {
   }
   const candidate = scope as { kind?: unknown; id?: unknown };
   const { kind, id } = candidate;
-  if (kind !== "local" && kind !== "chat" && kind !== "user" && kind !== "session") {
+  if (
+    kind !== "local" &&
+    kind !== "chat" &&
+    kind !== "user" &&
+    kind !== "session" &&
+    kind !== "shared"
+  ) {
     throw new TypeError(
-      "memory scope kind must be one of local, chat, user, session",
+      "memory scope kind must be one of local, chat, user, session, shared",
     );
   }
   if (typeof id !== "string" || id.trim() === "") {
@@ -266,6 +275,12 @@ class SqliteMemoryStore implements MemoryStore {
     if (scope !== undefined) {
       scopes.push(validateScope(scope));
     }
+    // Cross-session/cross-channel tier: facts shared from DMs (mirrored
+    // by the hooks) or explicitly remembered with share=true are found
+    // from any scope. Group (`chat`) content is never promoted here.
+    if (!scopes.some((candidate) => sameScope(candidate, SHARED_SCOPE))) {
+      scopes.push({ ...SHARED_SCOPE });
+    }
     if (!scopes.some((candidate) => sameScope(candidate, LOCAL_SCOPE))) {
       scopes.push({ ...LOCAL_SCOPE });
     }
@@ -386,6 +401,11 @@ class SqliteMemoryStore implements MemoryStore {
     return rows.map(toMemoryRecord);
   }
 
+  exportMarkdown(scope?: MemoryScope): string {
+    this.#assertOpen();
+    return formatMemoriesMarkdown(this.list(scope, 100_000), this.#nowIso());
+  }
+
   delete(id: string): boolean {
     this.#assertOpen();
     if (typeof id !== "string") {
@@ -434,6 +454,49 @@ class SqliteMemoryStore implements MemoryStore {
   }
 }
 
+/**
+ * Render memory records as a Markdown document grouped by scope, oldest
+ * first within each group — the format models read well (headings +
+ * bullets) and humans can audit or edit.
+ */
+export function formatMemoriesMarkdown(
+  records: readonly MemoryRecord[],
+  exportedAtIso: string,
+): string {
+  const lines: string[] = [
+    "# Long-term memory",
+    "",
+    `Exported ${exportedAtIso} · ${records.length} ${records.length === 1 ? "entry" : "entries"}`,
+    "",
+  ];
+  if (records.length === 0) {
+    lines.push("No memories recorded yet.", "");
+    return lines.join("\n");
+  }
+  const groups = new Map<string, MemoryRecord[]>();
+  for (const record of records) {
+    const key = `${record.scopeKind}:${record.scopeId}`;
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, [record]);
+    } else {
+      group.push(record);
+    }
+  }
+  for (const [scopeKey, group] of groups) {
+    lines.push(`## ${scopeKey}`, "");
+    for (const record of [...group].reverse()) {
+      const body = record.content
+        .split("\n")
+        .map((line, index) => (index === 0 ? line : `  ${line}`))
+        .join("\n");
+      lines.push(`- [${record.createdAt.slice(0, 10)}] (${record.role}) ${body}`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
 function recallTerms(query: string): string[] {
   const matches = query.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu) ?? [];
   const seen = new Set<string>();
@@ -471,12 +534,23 @@ export function createMemoryHooks(store: MemoryStore): MemoryHooks {
       return store.recall(query, context.scope);
     },
     record(entry) {
-      store.record({
+      const result = store.record({
         sessionId: entry.sessionId,
         role: entry.role,
         content: entry.content,
         ...(entry.scope !== undefined ? { scope: entry.scope } : {}),
       });
+      // DM (`user`-scoped) facts are mirrored into the shared tier so
+      // they can be recalled from other sessions/channels; group
+      // (`chat`-scoped) content stays isolated by design.
+      if (result.recorded && entry.scope?.kind === "user") {
+        store.record({
+          scope: { ...SHARED_SCOPE },
+          sessionId: entry.sessionId,
+          role: entry.role,
+          content: entry.content,
+        });
+      }
     },
   };
 }

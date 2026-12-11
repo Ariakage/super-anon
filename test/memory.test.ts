@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createMemoryHooks,
+  createMemorySearchTool,
+  createMemoryRememberTool,
   defaultMemoryDbPath,
   openMemoryStore,
 } from "../src/runtime/memory/index.ts";
@@ -672,5 +674,119 @@ describe("memory hooks and Router scope threading", () => {
 
     await service.sendMessage(session.id, { content: "plain again" });
     expect(captured[1] !== undefined && "memoryScope" in captured[1]).toBe(false);
+  });
+});
+
+describe("cross-scope sharing and memory tools", () => {
+  test("user-scope DM facts are mirrored to shared and recallable from another chat", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      const hooks = createMemoryHooks(store);
+      await hooks.record?.({
+        sessionId: "s-lark",
+        role: "user",
+        content: "The Aurora launch moved to Friday",
+        scope: { kind: "user", id: "lark:user-9" },
+      });
+      // Recalled from a Telegram chat scope: found via the shared tier.
+      const found = store.recall("Aurora launch Friday", CHAT_B);
+      expect(found.join("\n")).toContain("Aurora launch moved to Friday");
+      // Group chat content is NOT promoted to shared.
+      await hooks.record?.({
+        sessionId: "s-group",
+        role: "user",
+        content: "Group secret roadmap codename Nebula",
+        scope: CHAT_A,
+      });
+      expect(store.recall("Nebula roadmap", CHAT_B).join(" ")).not.toContain("Nebula");
+      expect(store.recall("Nebula roadmap", CHAT_A).join(" ")).toContain("Nebula");
+    } finally {
+      store.close();
+    }
+  });
+
+  test("memory_remember with share=true is findable from other scopes; without it stays scoped", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      const remember = createMemoryRememberTool({ store, scope: CHAT_A, sessionId: "s1" });
+      const sharedResult = await remember.handler(
+        { content: "Budget approved for Project Falcon", share: true },
+        {},
+      );
+      expect(String(sharedResult)).toContain("Memorized");
+      const found = store.recall("Project Falcon budget", CHAT_B);
+      expect(found.join("\n")).toContain("Project Falcon");
+
+      await remember.handler({ content: "Chat A private codename Otter" }, {});
+      expect(store.recall("Otter codename", CHAT_B).join(" ")).not.toContain("Otter");
+      expect(store.recall("Otter codename", CHAT_A).join(" ")).toContain("Otter");
+    } finally {
+      store.close();
+    }
+  });
+
+  test("memory_search returns Markdown and respects the bound scope", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      store.record({
+        sessionId: "s1",
+        role: "user",
+        content: "Aurora migration checklist is ready",
+      });
+      const search = createMemorySearchTool({ store, scope: CHAT_A });
+      const out = String(await search.handler({ query: "Aurora migration" }, {}));
+      expect(out).toContain('## Memories matching "Aurora migration"');
+      expect(out).toContain("- [local:local");
+      expect(out).toContain("Aurora migration checklist is ready");
+      expect(String(await search.handler({ query: "nonexistenttopic" }, {}))).toBe(
+        "No memories found.",
+      );
+      expect(() => search.handler({ query: "  " }, {})).toThrow(/non-empty/);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("memory_remember refuses secret-shaped content without echoing it", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      const remember = createMemoryRememberTool({ store, sessionId: "s1" });
+      const out = String(
+        await remember.handler({ content: "my api_key = supersecretvalue123" }, {}),
+      );
+      expect(out).toContain("Not stored");
+      expect(out).not.toContain("supersecretvalue123");
+      expect(store.list()).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("exportMarkdown groups by scope chronologically and handles empty store", () => {
+    const store = openMemoryStore(":memory:", {
+      now: () => new Date("2026-12-11T12:00:00.000Z"),
+    });
+    try {
+      expect(store.exportMarkdown()).toContain("No memories recorded yet.");
+      store.record({ sessionId: "s1", role: "user", content: "first fact" });
+      store.record({
+        scope: CHAT_A,
+        sessionId: "s2",
+        role: "assistant",
+        content: "second fact\nwith two lines",
+      });
+      const md = store.exportMarkdown();
+      expect(md).toContain("# Long-term memory");
+      expect(md).toContain("2 entries");
+      expect(md).toContain("## local:local");
+      expect(md).toContain("## chat:telegram:111");
+      expect(md).toContain("(assistant) second fact");
+      expect(md).toContain("  with two lines");
+      const scoped = store.exportMarkdown(LOCAL);
+      expect(scoped).toContain("first fact");
+      expect(scoped).not.toContain("second fact");
+    } finally {
+      store.close();
+    }
   });
 });

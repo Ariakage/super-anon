@@ -79,6 +79,8 @@ interface ChatRefLike {
   platform: string;
   chatId: string;
   topicId?: string;
+  senderId: string;
+  isGroup: boolean;
 }
 
 /** `platform:chatId[:topicId]` — the key mapping a chat to a session. */
@@ -88,7 +90,13 @@ export function chatKeyFor(msg: ChatRefLike): string {
     : `${msg.platform}:${msg.chatId}`;
 }
 
-/** The per-chat memory scope: group memories stay in the group. */
+/**
+ * Memory scope for a message: groups stay isolated in their chat scope;
+ * DMs use the sender's user scope, which the memory hooks mirror into
+ * the shared tier so DM facts are findable from other sessions/channels.
+ */
 export function memoryScopeFor(msg: ChatRefLike): MemoryScopeRef {
-  return { kind: "chat", id: chatKeyFor(msg) };
+  return msg.isGroup
+    ? { kind: "chat", id: chatKeyFor(msg) }
+    : { kind: "user", id: `${msg.platform}:${msg.senderId}` };
 }

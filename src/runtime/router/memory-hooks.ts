@@ -13,7 +13,14 @@
  * input into the hooks.
  */
 export interface MemoryScope {
-  kind: "local" | "chat" | "user" | "session";
+  /**
+   * Tier semantics: `chat` is isolated to one group/topic; `user` is one
+   * person's DM scope (also mirrored into `shared` by the store hooks);
+   * `shared` is the cross-session/cross-channel tier every recall
+   * searches; `local` is this device's surfaces; `session` is a single
+   * conversation. Recall order: given scope, then `shared`, then `local`.
+   */
+  kind: "local" | "chat" | "user" | "session" | "shared";
   id: string;
 }
 
