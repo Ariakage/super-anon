@@ -1,0 +1,10 @@
+{
+  "name": "anon-magpie-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Magpie agent plugin for anon: connect-only, writes ~/.config/anon/magpie.json",
+  "type": "module",
+  "magpie": {
+    "agent": "./agent.js"
+  }
+}
