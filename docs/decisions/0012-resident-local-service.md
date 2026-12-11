@@ -24,6 +24,7 @@ The WebUI must show sessions as they run, including one started from the TUI, an
 - v1 handles the service's lifecycle: starting it, choosing its port, a single instance per user, and cleaning up after a crash.
 - Sessions live in the service, so a frontend can exit and come back to a running session.
 - Access from other machines is not supported.
+- Request logs must never contain the token. Because WebSocket authentication travels in the `?token=` query parameter (the V1-16 client contract), the service strips or redacts the query string before logging any request path, and never logs the token in any form. This binds the V1-15 implementation.
 - Tests cover token checks, `Host` and `Origin` checks, and the API contract, against a service bound to a test port.
 
 ## Open questions
