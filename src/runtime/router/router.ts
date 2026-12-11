@@ -102,7 +102,12 @@ export class RouterLoop {
     });
 
     const recalled = await this.#recall(input);
-    await this.#record({ sessionId: input.sessionId, role: "user", content: input.userText });
+    await this.#record({
+      sessionId: input.sessionId,
+      role: "user",
+      content: input.userText,
+      ...(input.memoryScope !== undefined ? { scope: input.memoryScope } : {}),
+    });
 
     const history: ModelMessage[] = [
       { role: "system", content: assembled.text },
@@ -192,6 +197,7 @@ export class RouterLoop {
           sessionId: input.sessionId,
           role: "assistant",
           content: turnText,
+          ...(input.memoryScope !== undefined ? { scope: input.memoryScope } : {}),
         });
         deps.sink.publish({
           type: "assistant.completed",
@@ -266,6 +272,7 @@ export class RouterLoop {
       const items = await recall(input.userText, {
         sessionId: input.sessionId,
         turn: 0,
+        ...(input.memoryScope !== undefined ? { scope: input.memoryScope } : {}),
       });
       if (!Array.isArray(items)) {
         throw new TypeError("Memory recall hook must return an array of strings");

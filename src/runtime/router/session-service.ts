@@ -9,6 +9,7 @@ import type {
   SendMessageResponse,
   Session,
 } from "../../protocol/index.ts";
+import type { MemoryScope } from "./memory-hooks.ts";
 import type {
   RouterEventInput,
   SessionRunner,
@@ -119,7 +120,7 @@ export class SessionService {
   async sendMessage(
     sessionId: string,
     request: SendMessageRequest,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; memoryScope?: MemoryScope },
   ): Promise<SendMessageResponse> {
     const record = this.#requireSession(sessionId);
     if (record.busy) {
@@ -146,6 +147,9 @@ export class SessionService {
         sessionId,
         userText: request.content,
         signal: controller.signal,
+        ...(options?.memoryScope !== undefined
+          ? { memoryScope: options.memoryScope }
+          : {}),
         sink: {
           publish: (event: RouterEventInput): void => {
             this.#publish(record, event);

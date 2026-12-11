@@ -8,7 +8,7 @@ import type {
 import type { DiscoveredInstruction } from "../../prompts/index.ts";
 import type { ModelClient, ModelEndpoint } from "../model-access/index.ts";
 import type { ToolRegistry } from "../tools/index.ts";
-import type { MemoryHooks } from "./memory-hooks.ts";
+import type { MemoryHooks, MemoryScope } from "./memory-hooks.ts";
 
 /**
  * Events published while a run is in progress: Router output and
@@ -42,6 +42,12 @@ export interface RouterRunInput {
   sessionId: string;
   userText: string;
   signal?: AbortSignal;
+  /**
+   * Server-internal memory scope for this run (V2-03). Threaded into
+   * the memory hooks; absent means the store falls back to `local`.
+   * This is not part of the wire protocol.
+   */
+  memoryScope?: MemoryScope;
 }
 
 export interface RouterRunResult {
