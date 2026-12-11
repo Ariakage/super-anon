@@ -36,6 +36,15 @@ export interface WorkerView {
   lastMs: number;
 }
 
+/** One Worker as a panel row; `elapsed` is frozen once the Worker ends. */
+export interface WorkerRow {
+  workItemId: string;
+  kindLabel: string;
+  modelId: string | undefined;
+  state: string;
+  elapsed: string;
+}
+
 export function formatElapsed(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
 }
@@ -191,22 +200,32 @@ export class WebUiState {
     }
   }
 
-  workerLines(nowMs: number): string[] {
-    const lines: string[] = [];
+  /** Structured Worker rows for the panel, in dispatch order. */
+  workerRows(nowMs: number): WorkerRow[] {
+    const rows: WorkerRow[] = [];
     for (const worker of this.workers.values()) {
       const frozen =
         worker.state === "done" ||
         worker.state === "failed" ||
         worker.state === "timed_out";
-      const elapsed = formatElapsed(
-        (frozen ? worker.lastMs : nowMs) - worker.originMs,
-      );
-      const kindLabel = worker.harness ? `${worker.kind}/${worker.harness}` : worker.kind;
-      lines.push(
-        `* ${worker.workItemId.slice(0, 8)} ${kindLabel} ${worker.modelId ?? "-"} ${worker.state} ${elapsed}`,
-      );
+      rows.push({
+        workItemId: worker.workItemId,
+        kindLabel: worker.harness ? `${worker.kind}/${worker.harness}` : worker.kind,
+        modelId: worker.modelId,
+        state: worker.state,
+        elapsed: formatElapsed(
+          (frozen ? worker.lastMs : nowMs) - worker.originMs,
+        ),
+      });
     }
-    return lines;
+    return rows;
+  }
+
+  workerLines(nowMs: number): string[] {
+    return this.workerRows(nowMs).map(
+      (row) =>
+        `* ${row.workItemId.slice(0, 8)} ${row.kindLabel} ${row.modelId ?? "-"} ${row.state} ${row.elapsed}`,
+    );
   }
 
   transcriptLines(): string[] {
