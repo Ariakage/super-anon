@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>anon</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; font: 14px ui-monospace, monospace; background: #111; color: #ddd; }
+      #app { display: flex; height: 100vh; }
+      #sidebar { width: 220px; border-right: 1px solid #333; padding: 12px; overflow-y: auto; }
+      #sidebar h2, #main h2 { font-size: 13px; margin: 0 0 8px; color: #999; }
+      #sessions { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+      #sessions button { text-align: left; }
+      button { background: #222; color: #ddd; border: 1px solid #444; padding: 6px 10px; cursor: pointer; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      input { background: #1a1a1a; color: #ddd; border: 1px solid #444; padding: 6px; }
+      #main { flex: 1; display: flex; flex-direction: column; padding: 12px; min-width: 0; }
+      #status-line { color: #999; margin-bottom: 8px; }
+      #workers { background: #1a1a1a; border: 1px solid #333; padding: 8px; min-height: 3em; white-space: pre-wrap; }
+      #transcript { flex: 1; overflow-y: auto; white-space: pre-wrap; padding: 8px 0; }
+      #composer { display: flex; gap: 8px; }
+      #message-input { flex: 1; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <h2>Sessions</h2>
+        <div id="sessions"></div>
+        <input id="session-title" placeholder="New session title (optional)" />
+        <button id="new-session-btn" type="button">New session</button>
+      </aside>
+      <main id="main">
+        <h2 id="session-heading">No session</h2>
+        <div id="status-line">connecting</div>
+        <pre id="workers">(no workers)</pre>
+        <pre id="transcript"></pre>
+        <div id="composer">
+          <input id="message-input" placeholder="Message the Router…" />
+          <button id="send-btn" type="button">Send</button>
+          <button id="cancel-btn" type="button">Cancel run</button>
+        </div>
+      </main>
+    </div>
+    <script>window.__ANON_TOKEN__ = __ANON_TOKEN_JSON__;</script>
+    <script type="module" src="/webui.js"></script>
+  </body>
+</html>

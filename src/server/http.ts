@@ -1,4 +1,5 @@
 import type { ProtocolError } from "../protocol/index.ts";
+import { renderWebUiHtml, type WebUiAssets } from "./webui.ts";
 import {
   SessionBusyError,
   SessionNotFoundError,
@@ -49,6 +50,8 @@ export interface SessionRequestHandlerDeps {
   service: SessionService;
   token: string;
   logger?: (line: string) => void;
+  /** WebUI page/bundle assets; when absent the page routes 404. */
+  webUi?: WebUiAssets;
 }
 
 export type SessionRequestHandler = (
@@ -265,6 +268,8 @@ type RouteKind =
   | "messages"
   | "cancel"
   | "events"
+  | "webui-page"
+  | "webui-bundle"
   | "unknown";
 
 interface ParsedRoute {
@@ -275,7 +280,10 @@ interface ParsedRoute {
 function parseRoute(pathname: string): ParsedRoute {
   const trimmed =
     pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  if (trimmed === "" || trimmed === "/") {
+  if (trimmed === "/") {
+    return { kind: "webui-page" };
+  }
+  if (trimmed === "") {
     return { kind: "unknown" };
   }
   const rawSegments = trimmed.split("/").filter((segment, index) => {
@@ -294,6 +302,12 @@ function parseRoute(pathname: string): ParsedRoute {
   }
 
   const [first, second, third] = segments;
+  if (segments.length === 1 && first === "index.html") {
+    return { kind: "webui-page" };
+  }
+  if (segments.length === 1 && first === "webui.js") {
+    return { kind: "webui-bundle" };
+  }
   if (segments.length === 1 && first === "sessions") {
     return { kind: "sessions" };
   }
@@ -379,7 +393,7 @@ export function createSessionRequestHandler(
   ) {
     throw new TypeError("createSessionRequestHandler requires a SessionService");
   }
-  const { service, token } = deps;
+  const { service, token, webUi } = deps;
   const logger: (line: string) => void =
     deps.logger ?? ((line: string): void => console.log(line));
 
@@ -409,11 +423,19 @@ export function createSessionRequestHandler(
         throw forbidden("Origin header is not a loopback origin");
       }
 
+      // The WebUI page/bundle skip Bearer auth: browsers cannot set the
+      // header on a navigation, the Host/Origin loopback checks above
+      // still apply, the bundle carries no secret, and the page is
+      // handed the token by injection (same-user local trust boundary
+      // as the 0600 state file). API routes always require the token.
+      const isWebUiRoute =
+        route.kind === "webui-page" || route.kind === "webui-bundle";
       const authorized =
-        route.kind === "events"
+        isWebUiRoute ||
+        (route.kind === "events"
           ? tokenMatches(url.searchParams.get("token"), token) ||
             tokenMatches(bearerToken(request), token)
-          : tokenMatches(bearerToken(request), token);
+          : tokenMatches(bearerToken(request), token));
       if (!authorized) {
         throw unauthorized();
       }
@@ -520,6 +542,48 @@ export function createSessionRequestHandler(
           }
           response = undefined;
           status = 101;
+          break;
+        }
+        case "webui-page": {
+          if (method !== "GET") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          if (webUi === undefined) {
+            throw new HttpRequestError(404, "not_found", "WebUI is not available");
+          }
+          response = new Response(renderWebUiHtml(webUi, token), {
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "cache-control": "no-store",
+              "content-security-policy":
+                "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'",
+            },
+          });
+          status = 200;
+          break;
+        }
+        case "webui-bundle": {
+          if (method !== "GET") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          if (webUi === undefined) {
+            throw new HttpRequestError(404, "not_found", "WebUI is not available");
+          }
+          response = new Response(webUi.javascript, {
+            headers: {
+              "content-type": "text/javascript; charset=utf-8",
+              "cache-control": "no-store",
+            },
+          });
+          status = 200;
           break;
         }
         default: {

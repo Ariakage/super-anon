@@ -4,5 +4,6 @@
  * single-instance state (`./serve.ts`).
  */
 export * from "./composition.ts";
+export * from "./webui.ts";
 export * from "./http.ts";
 export * from "./serve.ts";

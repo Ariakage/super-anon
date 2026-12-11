@@ -5,6 +5,7 @@ import type { ProtocolEvent } from "../protocol/index.ts";
 import { SessionService } from "../runtime/router/session-service.ts";
 import type { SessionRunner } from "../runtime/router/types.ts";
 import { createDefaultSessionRunner } from "./composition.ts";
+import { loadWebUiAssets, type WebUiAssets } from "./webui.ts";
 import {
   ServerAlreadyRunningError,
   createSessionRequestHandler,
@@ -26,6 +27,8 @@ export interface ServeOptions {
   token?: string;
   service?: SessionService;
   runner?: SessionRunner;
+  /** WebUI assets override; `false` disables page serving; default loads+bundles src/web. */
+  webUi?: WebUiAssets | false;
   stateFilePath?: string;
   logger?: (line: string) => void;
 }
@@ -233,7 +236,16 @@ export async function startSessionServer(
     // Stale or unparseable state: proceed; the file is overwritten after bind.
   }
 
-  const handler = createSessionRequestHandler({ service, token, logger });
+  const webUi =
+    options.webUi === false
+      ? undefined
+      : (options.webUi ?? (await loadWebUiAssets()));
+  const handler = createSessionRequestHandler({
+    service,
+    token,
+    logger,
+    ...(webUi !== undefined ? { webUi } : {}),
+  });
   const subscriptions = new WeakMap<object, () => void>();
 
   const server = Bun.serve<WebSocketData>({
