@@ -15,7 +15,7 @@ The first reading of the architecture sketch took "Magpie plugins as agents" to 
 - anon targets Magpie's connect-only mode first. Magpie does not lock anon to a single model: it syncs the gateway address, a key dedicated to anon, and the available model catalog, and anon's own routing and the model-selection MCP ([0004](0004-model-selection-mcp.md)) choose the model.
 - Magpie writes these settings to a file of their own, `~/.config/anon/magpie.json`, never to anon's main configuration, and restores that file when anon is disconnected.
 - anon watches `magpie.json` and applies changes while it runs.
-- The plugin lives in a folder of the anon repository and is developed with anon. Users first add it from that local folder (`magpie plugin add <folder>`). Once it is stable, it is published to npm and listed in Magpie's plugin market (the Hub) through a pull request to [magpie-community/plugins](https://github.com/magpie-community/plugins).
+- The plugin lives in `integrations/magpie/` in the anon repository ([0013](0013-source-layout.md)) and is developed with anon. Users first add it from that local folder (`magpie plugin add <folder>`). Once it is stable, it is published to npm and listed in Magpie's plugin market (the Hub) through a pull request to [magpie-community/plugins](https://github.com/magpie-community/plugins).
 - The integration is part of v1 ([0008](0008-v1-core-skeleton-scope.md)).
 
 ## Consequences

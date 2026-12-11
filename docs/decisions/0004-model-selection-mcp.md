@@ -9,7 +9,7 @@ Models differ in strength across domains, and in cost and latency. In the archit
 
 ## Decision
 
-- anon provides a model-selection MCP that the Router, the strong model, uses to pick a model for each subtask, often a small model ([0005](0005-router-and-workers.md)).
+- anon provides a model-selection MCP, named `model-selector`, that the Router, the strong model, uses to pick a model for each subtask, often a small model ([0005](0005-router-and-workers.md)). The Router prompt says how to use it ([0014](0014-prompt-assembly.md)).
 - **Local multi-dimensional scores**: the model registry records, for each model, separate scores on different benchmarks (for example coding, math, reasoning, and SWE-bench) together with conditions such as cost and latency. "Leaderboard" means these per-dimension scores, not one fixed external ranking.
 - **The registry** is a user-level JSON file, `~/.config/anon/models.json`, validated against a schema. anon ships no scores; the repository provides an example file only.
 - **Ranking**: the MCP ranks candidates deterministically. It weights the score dimensions by task type and filters by conditions such as cost and latency.
@@ -21,6 +21,7 @@ Models differ in strength across domains, and in cost and latency. In the archit
 
 - Candidates are the models anon can reach: the catalog Magpie syncs when anon is connected, or the directly configured endpoints ([0009](0009-model-access-magpie-first.md)).
 - The ranking is deterministic and can be tested with registry fixtures. The Router's final pick is not, so the Router states its reasons.
+- The ranking, the pick, and its reasons are published as events, so every frontend can show why a model was chosen ([0011](0011-headless-runtime-event-stream.md)).
 - Online results are untrusted input and are validated before they affect a pick.
 - Tests use registry fixtures and lookup doubles instead of the network.
 

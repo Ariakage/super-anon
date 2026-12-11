@@ -9,23 +9,24 @@ In the architecture sketch, a strong model, triggered for example by an @-mentio
 
 ## Decision
 
-- **Router**: the strong model leads the main loop. It splits a task into subtasks, picks a model for each through the model-selection MCP ([0004](0004-model-selection-mcp.md)), dispatches the subtasks to Workers, and merges their reports into the answer.
+- **Router**: the strong model leads the main loop. It splits a task into subtasks, picks a model for each through the `model-selector` MCP ([0004](0004-model-selection-mcp.md)), dispatches the subtasks to Workers, and merges their reports into the answer.
 - **Workers** are of two kinds:
   - native sub-agents: anon's own loop running on the model the Router picked;
   - third-party harnesses over ACP ([0002](0002-delegate-over-acp.md)).
 - **Work items**: each Worker gets its own work item with an isolated context.
 - In v1:
   - the Router can run several independent Workers concurrently;
-  - Workers execute on their own, never reply to the user directly, and do not communicate with each other;
-  - each Worker reports its result back to the Router, which merges the results and answers.
+  - Workers execute on their own, never reply to the user directly, do not communicate with each other, and do not dispatch other Workers;
+  - each Worker reports back to the Router in a compact structured format: a summary, artifacts, and errors or blockers ([0014](0014-prompt-assembly.md));
+  - the Router merges the reports and answers.
 - In v2: long-task fault tolerance, such as a Watchdog that monitors Workers, and collaboration or shared state across Workers where needed.
-- v1 defines the work item state interface that v2 builds on, but implements only the dispatch-and-report loop ([0008](0008-v1-core-skeleton-scope.md)).
+- The Router's decisions and the Worker lifecycle are published as events ([0011](0011-headless-runtime-event-stream.md)).
 
 ## Consequences
 
 - Both Worker kinds sit behind one contract for start, cancellation, timeout, and result reporting.
-- Limits on concurrency, turns, and time, partial-failure handling, and live status in the CLI follow [0010](0010-worker-guardrails.md).
-- When a task comes from a chat channel in v2, the Router's answer goes back to that channel ([0006](0006-cli-and-chat-service-surfaces.md)).
+- Limits on concurrency, turns, and time, partial-failure handling, and live Worker status follow [0010](0010-worker-guardrails.md).
+- When a task comes from a chat channel in v2, the Router's answer goes back to that channel ([0006](0006-surfaces.md)).
 
 ## Open questions
 

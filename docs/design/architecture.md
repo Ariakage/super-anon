@@ -11,92 +11,162 @@ super-anon is a super-agent built with Bun and TypeScript. It works in two modes
 
 The Router's loop without Workers is the standalone harness, so both modes share one loop.
 
-Users reach anon through two surfaces ([0006](../decisions/0006-cli-and-chat-service-surfaces.md)): the `anon` terminal CLI in v1, and `Anon`, a resident bot service on chat platforms, in v2. anon reaches models through the [Magpie](https://github.com/yetone/magpie) gateway first, connected as a Magpie agent, or through provider endpoints directly ([0003](../decisions/0003-connect-to-magpie-as-an-agent.md), [0009](../decisions/0009-model-access-magpie-first.md)).
+The runtime is headless and exposes everything through a structured event stream and a Session API ([0011](../decisions/0011-headless-runtime-event-stream.md)). A resident local service, `anon serve`, hosts it ([0012](../decisions/0012-resident-local-service.md)). Every surface is a thin client of that service ([0006](../decisions/0006-surfaces.md)):
+- the `anon` CLI and an interactive TUI, in the first v1 milestone;
+- a local WebUI, in the second v1 milestone;
+- `Anon`, a bot service on chat platforms, in v2.
+
+anon reaches models through the [Magpie](https://github.com/yetone/magpie) gateway first, connected as a Magpie agent, or through provider endpoints directly ([0003](../decisions/0003-connect-to-magpie-as-an-agent.md), [0009](../decisions/0009-model-access-magpie-first.md)).
 
 ```mermaid
 flowchart TB
-  channels["Chat channels: WeChat, Lark, Telegram (v2)"]
-  bot["Anon chat service with fast and slow paths (v2)"]
-  cli["anon CLI"]
-  io["Channel input and output interface"]
-  router["Router: the strong model's main loop"]
-  memory[("Long-term memory with on-demand recall (v2)")]
-  select["Model-selection MCP over the model registry"]
+  subgraph frontends["Thin frontends: src/cli, src/tui, src/web, src/channels"]
+    cli["anon CLI"]
+    tui["TUI"]
+    webui["WebUI, second v1 milestone"]
+    chat["Anon chat service on WeChat, Lark, Telegram, v2"]
+  end
+  service["Local service: anon serve, HTTP and WebSocket on 127.0.0.1 with a start token"]
+  subgraph runtime["Headless runtime: src/runtime"]
+    api["Session API and event stream"]
+    router["Router: the strong model's main loop"]
+    prompts["PromptAssembler in src/prompts"]
+    select["model-selector MCP over the model registry"]
+    native["Native Workers on picked models"]
+    harness["ACP Workers: third-party harnesses"]
+    access["Model access layer: protocol adapters"]
+    memory[("Memory hooks; long-term memory in v2")]
+  end
   web["Online benchmark lookup through search and fetch"]
-  native["Native Workers on picked models"]
-  harness["ACP Workers: third-party harnesses"]
-  access["Model access layer: protocol adapters"]
-  magpie["Magpie gateway at 127.0.0.1:3425, connect-only"]
+  magpie["Magpie gateway, connect-only"]
   direct["Direct provider endpoints"]
 
-  channels -->|"events such as an @-mention"| bot
-  bot --> io
-  cli --> io
-  io --> router
-  router <-.->|"memory hooks"| memory
+  cli & tui & webui & chat -->|"Session API over HTTP, events over WebSocket"| service
+  service --> api
+  api --> router
+  router --> prompts
   router --> select
   router --> web
   router -->|"work items, run concurrently"| native
   router -->|"work items, run concurrently"| harness
-  native -->|"report"| router
+  native -->|"structured report"| router
   harness -->|"report"| router
+  router -.->|"memory hooks"| memory
   router --> access
   native --> access
   access -->|"first"| magpie
   access -->|"alternative"| direct
-  router -->|"answer"| io
-  io -->|"reply to the source channel"| bot
-  bot --> channels
 ```
 
 ## Components
 
-### Surfaces and channel interface
+### Headless runtime, event stream, and Session API
 
-- **`anon` CLI**: the terminal surface, used interactively or through subcommands. It is the surface of v1. While Workers run, it shows each Worker's model, state, and elapsed time live.
-- **`Anon` chat service** (v2): a resident bot service on WeChat, Lark (Feishu), and Telegram. It is connected to chats or added to groups and is triggered by events such as an @-mention. Accounts connect through QR-code login or similar methods. Incoming messages pass a two-level filter, a fast path and a slow path, and results go back to the channel the request came from.
-- **Channel input and output interface**: both surfaces reach the Router through it. v1 defines it, and the CLI is its first implementation, so the chat service plugs in without changes to the core.
+([0011](../decisions/0011-headless-runtime-event-stream.md))
+
+- `src/runtime/` holds the Router, the Workers, model access, tools, model selection, and prompt assembly. It contains no terminal, browser, or HTTP code.
+- **Session API**: create and list sessions, send a message, cancel, read a session's state, and subscribe to its events.
+- **Events** carry the session id, a sequence number, a timestamp, and a type, plus the work item id for Worker events. They cover session lifecycle, Router decisions, model selection results, the Worker lifecycle and streamed output, and the Router's streamed answer.
+- The types live in `src/protocol/`, shared by the runtime, the service, and every client.
+
+### Local service
+
+([0012](../decisions/0012-resident-local-service.md))
+
+- `anon serve` hosts the runtime. It exposes the Session API over HTTP and the event stream over WebSocket on `Bun.serve`, and serves the WebUI's pages.
+- It listens on `127.0.0.1` only and requires, on every request, a random token generated at each start. It also checks `Host` and `Origin`, and never logs the token.
+- Sessions live in the service, so several frontends can follow one session, and a frontend can exit and come back to a running session.
+
+### Surfaces
+
+([0006](../decisions/0006-surfaces.md))
+
+- **`anon` CLI**: one-shot commands with line-based output, printing each Worker's status while Workers run.
+- **TUI**: an interactive conversation in the terminal, showing concurrent Workers' status and streamed output.
+- **WebUI** (second v1 milestone): a local management and chat interface in the browser. It shows the current session and each Worker's kind, state, model, and elapsed time live, and the user can start a conversation from it.
+- **`Anon` chat service** (v2): a resident bot service on WeChat, Lark (Feishu), and Telegram, triggered by events such as an @-mention. It has QR-code login, a fast-path and slow-path filter, and replies to the source channel.
 
 ### Router and Workers
 
 ([0005](../decisions/0005-router-and-workers.md))
 
-- **Router**: the strong model leads the main loop. It splits a task into subtasks, picks a model for each through the model-selection MCP, dispatches them to Workers, and merges the reports into the answer. It also has MCP tools such as search and fetch.
-- **Workers**: native sub-agents (anon's own loop on the model the Router picked) and third-party harnesses over ACP. Each gets a work item with an isolated context. In v1, Workers run concurrently and independently, never reply to the user directly, do not talk to each other, and report back to the Router.
-- **Guardrails** ([0010](../decisions/0010-worker-guardrails.md)): limits are on by default for concurrent Workers (a default between 3 and 5, with the rest queued), for turns per Worker, and for time per Worker. When some Workers fail or time out, the main loop goes on: the Router gets the successful results and the errors together, and the strong model decides whether to retry, fall back, or summarize.
-- **Work items**: v1 defines the work item state interface; v2 adds long-task fault tolerance, such as a Watchdog, and collaboration or shared state across Workers where needed.
+- **Router**: the strong model leads the main loop. It splits a task into subtasks, picks a model for each through the `model-selector` MCP, dispatches them to Workers, and merges the reports into the answer. It also has MCP tools such as search and fetch.
+- **Workers**: native sub-agents (anon's own loop on the model the Router picked) and third-party harnesses over ACP. Each gets a work item with an isolated context. In v1, Workers run concurrently and independently. They never reply to the user directly, do not talk to each other, and do not dispatch other Workers. They report back to the Router in a compact structured format: a summary, artifacts, and errors or blockers.
+- **Guardrails** ([0010](../decisions/0010-worker-guardrails.md)):
+  - Limits are on by default: concurrent Workers (a default between 3 and 5, with the rest queued), turns per Worker, and time per Worker.
+  - When some Workers fail or time out, the main loop goes on: the Router gets the successful results and the errors together, and the strong model decides whether to retry, fall back, or summarize.
+  - Worker events drive live status in every frontend.
+- **v2** adds long-task fault tolerance, such as a Watchdog, and collaboration or shared state across Workers where needed.
+
+### Prompts
+
+([0014](../decisions/0014-prompt-assembly.md))
+
+- `src/prompts/` holds the templates as Markdown or TypeScript files. Markdown templates are imported as text, so they are bundled with the build. `PromptAssembler` builds every prompt.
+- **Router prompt**: split tasks, pick models through `model-selector` with stated reasons (checking online scores when needed), dispatch Workers concurrently, handle partial failures, and write the final summary.
+- **Worker prompt**: execute in isolation, never talk to the user, never dispatch other Workers in v1, and report in the structured format.
+- **Order**, for upstream KV cache reuse:
+  1. static rules and tool definitions;
+  2. the workspace, Skills, and the model catalog;
+  3. the time and the dynamic work item state.
+- **Policy boundary**: discovered instructions and Skills sit in a delimited section, marked as task context only. The runtime enforces model routing, permissions, and the tool allowlist whatever the prompt says.
 
 ### ACP delegation
 
-anon is a generic ACP client built on the official TypeScript SDK, `@agentclientprotocol/sdk`, targeting protocol version 1. Any ACP agent works once its launch command is configured. Each harness runs in a process that anon starts and owns. Acceptance runs against Codex (through `codex-acp`) and Gemini CLI (through `gemini --acp`) ([0002](../decisions/0002-delegate-over-acp.md)).
+anon is a generic ACP client built on the official TypeScript SDK, `@agentclientprotocol/sdk`, targeting protocol version 1. Any ACP agent works once its launch command is configured. Each harness runs in a process that anon starts and owns, and an abnormal exit ends that Worker with a failure report. Acceptance runs against Codex (through `codex-acp`) and Gemini CLI (through `gemini --acp`) ([0002](../decisions/0002-delegate-over-acp.md)).
 
 ### Model access
 
 Model access has one interface, with an adapter per protocol (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Google Gemini) and two backends ([0009](../decisions/0009-model-access-magpie-first.md)):
 
-- **Magpie gateway, first**: anon ships a Magpie agent plugin (`magpie.agent` in `package.json`) in connect-only mode, so anon appears on Magpie's Agents page without a model picker. Magpie writes the gateway address, a key dedicated to anon, and the model catalog to `~/.config/anon/magpie.json`, rewrites it when its models change, and restores it on disconnect. anon watches the file and applies changes while it runs. The plugin lives in the anon repository, is added from its local folder at first, and goes to npm and Magpie's plugin market once stable ([0003](../decisions/0003-connect-to-magpie-as-an-agent.md)).
+- **Magpie gateway, first** ([0003](../decisions/0003-connect-to-magpie-as-an-agent.md)):
+  - anon ships a Magpie agent plugin in `integrations/magpie/` (`magpie.agent` in `package.json`) in connect-only mode, so anon appears on Magpie's Agents page without a model picker.
+  - Magpie writes the gateway address, a key dedicated to anon, and the model catalog to `~/.config/anon/magpie.json`. It rewrites the file when its models change, and restores it on disconnect.
+  - anon watches the file and applies changes while it runs.
+  - The plugin is added from its local folder at first, and goes to npm and Magpie's plugin market once stable.
 - **Direct provider endpoints**: when anon is not connected to Magpie, users configure generic endpoints, each with a base URL, an API key, its protocol, and the models to use. anon ships no vendor presets.
 
 ### Model selection
 
 ([0004](../decisions/0004-model-selection-mcp.md))
 
-- **Model registry**: `~/.config/anon/models.json`, validated against a schema. For each model, separate scores on different benchmarks (for example coding, math, reasoning, and SWE-bench) together with conditions such as cost and latency. anon ships no scores; the repository provides an example file only.
-- **Model-selection MCP**: ranks the reachable models deterministically, weighting score dimensions by task type and filtering by cost and latency.
-- **Online lookup and the final pick**: the Router searches the web (MCP Search, fetch) for the latest benchmark results, weighs them against the ranking, and picks with its reasons. When lookup fails, the local ranking is used alone.
+- **Model registry**: `~/.config/anon/models.json`, validated against a schema. For each model, it holds separate scores on different benchmarks (for example coding, math, reasoning, and SWE-bench) together with conditions such as cost and latency. anon ships no scores; the repository provides an example file only.
+- **`model-selector` MCP**: ranks the reachable models deterministically, weighting score dimensions by task type and filtering by cost and latency.
+- **Online lookup and the final pick**: the Router searches the web (MCP Search, fetch) for the latest benchmark results, weighs them against the ranking, and picks with its reasons. When lookup fails, the local ranking is used alone. The ranking, the pick, and its reasons are published as events.
 
 ### Long-term memory (v2)
 
 Memory persists across sessions, is shared across surfaces and channels, and is recalled on demand ([0007](../decisions/0007-shared-long-term-memory.md)). v1 defines only the hooks where it plugs into the Router's loop.
 
+### Source layout
+
+([0013](../decisions/0013-source-layout.md))
+
+One package with layered directories:
+- `src/protocol/`: the shared types.
+- `src/prompts/`: the prompt templates and `PromptAssembler`.
+- `src/runtime/`: the headless core.
+- `src/server/`: the local service.
+- `src/client/`: the Session API client.
+- `src/cli/`, `src/tui/`, `src/web/`, and `src/channels/`: the frontends, which reach the runtime only through the client.
+- `integrations/magpie/`: the Magpie plugin.
+
+A test enforces the import boundaries.
+
 ## Flows
 
-### CLI task (v1)
+### Task from the CLI or the TUI (v1)
 
-1. The user gives `anon` a task, in an interactive session or through a subcommand.
-2. The Router reasons and calls tools. For a task worth splitting, it asks the model-selection MCP for a ranking, checks online results, and picks a model per subtask.
-3. It dispatches work items to Workers, native sub-agents and ACP harnesses, which run concurrently within the limits and report back. Meanwhile the CLI shows each Worker's model, state, and elapsed time.
-4. The Router merges the reports, including any failures, and decides whether to retry, fall back, or answer with what it has. The CLI shows the answer.
+1. The CLI or the TUI connects to the local service and sends the task through the Session API.
+2. The Router reasons and calls tools. For a task worth splitting, it asks `model-selector` for a ranking, checks online results, and picks a model per subtask.
+3. It dispatches work items to Workers, which run concurrently within the limits. Worker events stream to every connected frontend, which shows each Worker's model, state, and elapsed time.
+4. Workers report back in the structured format. The Router merges the reports, including any failures, and decides whether to retry, fall back, or answer with what it has. Then it streams the answer.
+
+### Following a session in the WebUI (v1, second milestone)
+
+1. The user opens the WebUI. anon opens the browser with the service's token.
+2. The WebUI subscribes to the event stream and shows sessions, including one started from the TUI, with each Worker's kind, state, model, and elapsed time.
+3. The user can send a message from the WebUI through the Session API.
 
 ### Connecting to Magpie (v1)
 
@@ -108,7 +178,7 @@ Memory persists across sessions, is shared across surfaces and channels, and is 
 ### Chat task (v2)
 
 1. A chat event, such as an @-mention in a WeChat, Lark, or Telegram group, reaches the chat service.
-2. The fast path or the slow path handles it; work for the Router goes through the channel interface.
+2. The fast path or the slow path handles it. Work for the Router goes through the Session API.
 3. The Router dispatches Workers as in a CLI task, with memory recalled on demand.
 4. The answer goes back to the source channel.
 
@@ -118,13 +188,19 @@ Scope per phase follows [0008](../decisions/0008-v1-core-skeleton-scope.md); the
 
 | Phase | Scope |
 | --- | --- |
-| v1: lightweight local loop with concurrent Workers | Router, model-selection MCP, concurrent native and ACP Workers with isolated work items, Worker guardrails (limits, partial-failure handling, live CLI status), both model backends (Magpie connect-only, direct endpoints), delivered through the `anon` CLI; interfaces defined, not implemented, for work item state, channel input and output, and memory hooks |
-| v2: full Super Agent | `Anon` chat service with WeChat, Lark, and Telegram, QR-code login, event triggers, fast and slow paths, and replies to the source channel; long-term memory with on-demand recall; Watchdog and collaboration across Workers |
+| v1, first milestone | Headless runtime with the event stream and Session API; the local service `anon serve`; the CLI and a basic TUI; the Router with prompt assembly; the `model-selector` MCP; concurrent native and ACP Workers with guardrails; both model backends (Magpie connect-only, direct endpoints); memory hooks defined, not implemented |
+| v1, second milestone | WebUI dashboard and chat |
+| v2 | `Anon` chat service with WeChat, Lark, and Telegram; long-term memory with on-demand recall; Watchdog and collaboration across Workers |
 
 ## Open questions
 
 These are undecided. Each gets its own decision record once settled.
 
+- The full event schema, replay after reconnecting, and protocol versioning.
+- Whether the CLI and the TUI start the service when it is not running, how local clients find its port and token, and whether it stops when idle.
+- The command layout, for example whether `anon` without arguments opens the TUI and which command opens the WebUI.
+- Where the WebUI's browser code is bundled and how the service serves it.
+- How much of the Worker report format goes to ACP Workers, how prompt regression evaluations run, and whether Worker reports have a size limit.
 - The keys and shape of `magpie.json`, how hot reload treats requests in flight and an invalid file, whether the configuration folder follows `XDG_CONFIG_HOME`, the plugin's npm name, and the minimum Magpie version.
 - How anon picks the protocol for each gateway model, and whether direct endpoints stay available while connected to Magpie.
 - The task types and default weights for ranking, the registry's schema, the search provider behind MCP Search, and whether the Router picks models for ACP Workers.

@@ -4,9 +4,10 @@ This file guides coding agents working in the super-anon repository.
 
 ## Project overview
 
-- super-anon is a super-agent built with Bun and TypeScript. It has two surfaces: the `anon` terminal CLI (interactive or through subcommands) and `Anon`, a resident bot service on chat platforms.
+- super-anon is a super-agent built with Bun and TypeScript. Its headless runtime is hosted by a resident local service, `anon serve`. The CLI, the TUI, and the WebUI are clients of that service; the `Anon` chat service on WeChat, Lark, and Telegram follows in v2.
 - anon works in two modes on equal footing: as a standalone harness that runs its own agent loop (calling models, executing tools, and feeding results back until the task ends), and as a Super Agent in which a strong-model Router dispatches Workers (native sub-agents, and third-party harnesses over ACP, Zed's Agent Client Protocol) and merges their reports.
 - anon reaches models through the Magpie gateway first, connected as a Magpie agent in connect-only mode, or through provider endpoints directly. anon's own routing and model-selection MCP choose the model.
+- Router and native Worker prompts are assembled by `PromptAssembler` from external templates in `src/prompts/`, in a cache-friendly order with an explicit policy boundary for discovered instructions and Skills.
 - The architecture is described in [docs/design/architecture.md](docs/design/architecture.md), and each confirmed direction has a record in `docs/decisions/`.
 - Actual implementation status lives in [docs/progress.md](docs/progress.md). This file holds conventions, not status.
 
@@ -80,11 +81,17 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 
 ## Runtime boundaries
 
-- Keep model access (protocol adapters, the Magpie gateway, and direct provider endpoints), the Router loop, tool execution, model selection, Workers and their work items, ACP delegation, chat channels, and memory behind clear boundaries. Settle the concrete modules and TypeScript types during implementation, and record them in the design docs.
-- Workers run with isolated work items and report only to the Router. They never reply to the user directly, and in v1 they do not talk to each other.
+- `src/runtime/` is headless: it contains no terminal, browser, or HTTP code. It exposes state only through the structured event stream and the Session API, with shared types in `src/protocol/`.
+- `anon serve` in `src/server/` hosts the runtime and exposes the Session API over HTTP and events over WebSocket using `Bun.serve`. The CLI, TUI, WebUI, and v2 chat channels are thin clients in `src/client/`; none may import the runtime directly.
+- The local service listens on `127.0.0.1` only, requires the token generated at each start, and checks `Host` and `Origin` on every request. Never log the token or expose the service on other machines.
+- Follow the import boundaries in [docs/decisions/0013-source-layout.md](docs/decisions/0013-source-layout.md); the import-boundary test is part of the default suite.
+- Workers run with isolated work items and report only to the Router. They never reply to the user directly, do not talk to each other, and do not dispatch other Workers in v1. Their reports are compact and structured: summary, artifacts, and errors or blockers.
 - Worker limits are on by default: a maximum number of concurrent Workers, and a maximum number of turns and a timeout per Worker. A Worker that fails, times out, or hits its turn limit ends with a failure report to the Router. It never stops the main loop, and anon does not retry on its own.
-- While Workers run, the CLI shows each Worker's model, state, and elapsed time live, so long-running work never leaves the user without output.
-- The interfaces reserved for v2 (work item state, channel input and output, memory hooks) stay interfaces in v1; build no v2 behavior behind them.
+- While Workers run, the event stream carries each Worker's model, state, and elapsed time, and every frontend shows them live, so long-running work never leaves the user without output.
+- v1 defines the memory hooks in the Router's loop without implementing long-term memory; build no v2 behavior behind them.
+- `PromptAssembler` keeps the section order fixed: static rules and tool definitions first, then the workspace, Skills, and model catalog, then the time and dynamic work item state. Keep dynamic content out of the first section so upstream KV cache reuse is possible.
+- Keep prompt templates in `src/prompts/` as Markdown or TypeScript files, never hard-coded in the loop. Import Markdown templates as text so the build bundles them.
+- Keep discovered instructions and Skills in a delimited task-context section of the prompt, explicitly unable to override model routing, permissions, or the tool allowlist. Enforce those policies in code regardless of prompt content.
 - Treat ACP harnesses as untrusted, failure-prone processes. Validate everything they return, and give every process anon starts an explicit lifecycle (start, cancellation, timeout, and cleanup) so that no process is left orphaned.
 - Chat messages and online lookup results (such as benchmark scores found on the web) are untrusted input. Anyone in a group chat can @-mention the bot, so a chat request never gets more than anon's permission rules allow.
 - anon never writes `~/.config/anon/magpie.json`: Magpie owns that file and restores it on disconnect. anon reads it, and never assumes Magpie has chosen a model.
@@ -102,13 +109,14 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 - Validate external input explicitly: model responses, tool arguments, ACP harness output, chat messages, online lookup results, configuration (including what Magpie writes), and environment variables. Do not let `any`, unchecked type assertions, non-null assertions, or swallowed exceptions stand in for validation or an error path.
 - Manage async boundaries explicitly: propagate cancellation (for example with `AbortSignal`), apply timeouts, and give every wait path an observable failure exit.
 - Prefer Bun built-ins and standard APIs. Add a dependency only when it solves a current, concrete need, state its purpose in the change that adds it, and do not add several libraries that do the same job.
-- Public interfaces (CLI commands and options, configuration, module exports) document their inputs, outputs, errors, cancellation, and side effects; implementation details do not need mechanical comments.
+- Public interfaces (CLI commands and options, configuration, the Session API, the event protocol, and module exports) document their inputs, outputs, errors, cancellation, and side effects; implementation details do not need mechanical comments. Changing the Session API or event protocol is a contract change: update the protocol, the clients, and the docs together.
 
 ## Verification
 
 - Run common development tasks through `package.json` scripts (`bun run <script>`), and check that a command applies to the current repository before running it.
 - Bun runs TypeScript without type checking, so a passing `bun test` does not prove the code type-checks; run `tsc --noEmit` as a separate step.
 - Write automated tests with `bun test`. Add tests for meaningful behavior boundaries (loop termination, tool calls, Worker dispatch and reporting, Worker limits and partial failures, model selection, failure propagation, and cancellation), and avoid tests that only restate the implementation.
+- The default suite also covers the import boundaries, the Session API and event contract, the local service's token and `Host`/`Origin` checks, and prompt assembly order and stable prefixes. The headless runtime's tests must not need a terminal, a browser, or a network.
 - Automated tests use controllable model, tool, ACP agent, and Magpie gateway doubles by default; they do not depend on real APIs, a running Magpie, chat platforms, network access, paid quota, or installed harnesses. Checks against live endpoints must be triggered explicitly and are not part of the default offline suite.
 - Once the Bun project exists, run the applicable formatting, linting, type-checking, and test steps before committing.
 - When only docs change, check links, examples, and factual consistency; do not initialize the Bun project for that.

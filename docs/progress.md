@@ -13,28 +13,41 @@ Phase scope is confirmed in [0008](decisions/0008-v1-core-skeleton-scope.md). Th
 
 Status values: `todo`, `in progress`, `blocked`, `done` (verified).
 
-### v1: lightweight local loop with concurrent Workers
+### v1, first milestone: headless core with the CLI and a basic TUI
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| V1-01 | Scaffold the Bun + TypeScript project: strict `tsconfig.json`, `package.json` scripts for type checking and tests, and the `anon` entry point | none | todo |
-| V1-02 | Model access layer: one interface with streaming, cancellation, and timeouts; protocol adapters for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini; model doubles for tests | V1-01 | todo |
+| V1-01 | Scaffold the Bun + TypeScript project: strict `tsconfig.json`, `package.json` scripts for type checking and tests, the `anon` entry point, the source layout of [0013](decisions/0013-source-layout.md), and the import-boundary test | none | todo |
+| V1-02 | Model access layer in `src/runtime/`: one interface with streaming, cancellation, and timeouts; protocol adapters for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini; model doubles for tests | V1-01 | todo |
 | V1-03 | Tool runtime: a tool registry with argument validation, and an MCP client so models can use MCP tools such as search and fetch | V1-01 | todo |
-| V1-04 | Router loop: the strong model calls tools and feeds results back until the task ends, with budgets and cancellation | V1-02, V1-03 | todo |
-| V1-05 | `anon` CLI: an interactive session and subcommands, as the first implementation of the channel input and output interface, with live status for each running Worker (model, state, elapsed time) so that there is never a long stretch without output | V1-04, V1-11, V1-12 | todo |
+| V1-04 | Router loop: the strong model calls tools and feeds results back until the task ends, with budgets and cancellation; the runtime implements the Session API in-process and publishes events | V1-02, V1-03, V1-13, V1-14 | todo |
+| V1-05 | `anon` CLI in `src/cli/`: one-shot commands as a client of the local service, with line-based output and a status line for each running Worker (model, state, elapsed time) | V1-11, V1-15, V1-16 | todo |
 | V1-06 | ACP Workers: a generic ACP client on `@agentclientprotocol/sdk` (protocol version 1) that starts harnesses from their configured launch commands, decides their permission requests under anon's rules, and owns each process's lifecycle; an abnormal process exit ends that Worker with a failure report; acceptance with Codex (`codex-acp`) and Gemini CLI (`gemini --acp`) | V1-03, V1-11 | todo |
 | V1-07 | Model registry: `~/.config/anon/models.json` with a schema and validation, per-model benchmark scores plus cost and latency, and an example file; no shipped scores | V1-01 | todo |
-| V1-08 | Model-selection MCP: deterministic ranking by task-type weights with cost and latency filters, used by the Router with online lookup for the final pick, falling back to the local ranking | V1-03, V1-07, V1-09, V1-10 | todo |
-| V1-09 | Magpie agent plugin in connect-only mode, in a folder of this repository: `magpie.agent` in `package.json` and the agent definition, writing `~/.config/anon/magpie.json`; anon watches and hot-reloads the file; disconnect restores it | V1-02 | todo |
+| V1-08 | `model-selector` MCP: deterministic ranking by task-type weights with cost and latency filters, used by the Router with online lookup for the final pick, falling back to the local ranking; the Router publishes the ranking, the pick, and its reasons as events | V1-03, V1-04, V1-07, V1-09, V1-10 | todo |
+| V1-09 | Magpie agent plugin in connect-only mode, in `integrations/magpie/`: `magpie.agent` in `package.json` and the agent definition, writing `~/.config/anon/magpie.json`; anon watches and hot-reloads the file; disconnect restores it | V1-02 | todo |
 | V1-10 | Direct provider endpoints: generic base URL, API key, protocol, and models per endpoint, with no vendor presets | V1-02 | todo |
-| V1-11 | Work items and native Workers: the work item state interface (queued, running, done, failed, timed out), isolated contexts, native sub-agents on picked models, concurrent dispatch under default limits (concurrent Workers with a default between 3 and 5, and turns and a timeout per Worker), and one combined report of results and failures to the Router without stopping its loop ([0010](decisions/0010-worker-guardrails.md)) | V1-04 | todo |
-| V1-12 | Reserved v2 interfaces, defined without implementation: channel input and output, and memory hooks in the Router's loop | V1-04 | todo |
+| V1-11 | Work items and native Workers: work item states (queued, running, done, failed, timed out) published as Worker events, isolated contexts, native sub-agents on picked models with no nested dispatch, structured reports (summary, artifacts, errors or blockers), concurrent dispatch under default limits (concurrent Workers with a default between 3 and 5, and turns and a timeout per Worker), and one combined report of results and failures to the Router without stopping its loop ([0010](decisions/0010-worker-guardrails.md)) | V1-04 | todo |
+| V1-12 | Memory hooks in the Router's loop, defined without implementation | V1-04 | todo |
+| V1-13 | Event protocol and Session API types in `src/protocol/`: the event envelope (session id, sequence number, timestamp, type, and the work item id for Worker events) and events for sessions, Router decisions, model selection, the Worker lifecycle and output, and the streamed answer | V1-01 | todo |
+| V1-14 | Prompt assembly in `src/prompts/`: Router and Worker templates as Markdown or TypeScript files (Markdown imported as text), `PromptAssembler` with the fixed section order, the policy boundary for discovered instructions and Skills, and snapshot tests that keep the first section byte-identical across turns ([0014](decisions/0014-prompt-assembly.md)) | V1-01 | todo |
+| V1-15 | Local service `anon serve` in `src/server/`: the Session API over HTTP and the event stream over WebSocket on `Bun.serve`, `127.0.0.1` only, a token per start, `Host` and `Origin` checks, a single instance per user, and cleanup after a crash ([0012](decisions/0012-resident-local-service.md)) | V1-04, V1-13 | todo |
+| V1-16 | Session API client in `src/client/`, usable in Bun and in browsers | V1-13 | todo |
+| V1-17 | Basic TUI in `src/tui/`: an interactive conversation as a client of the local service, with concurrent Worker status and streamed output | V1-11, V1-15, V1-16 | todo |
+
+### v1, second milestone: WebUI
+
+Starts once the first milestone works.
+
+| ID | Task | Depends on | Status |
+| --- | --- | --- | --- |
+| V1-18 | WebUI in `src/web/`, served by the local service: the current session and each Worker's kind, state, model, and elapsed time live, and conversations started from the browser | V1-11, V1-15, V1-16 | todo |
 
 ### v2: full Super Agent
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| V2-01 | `Anon` chat service: WeChat, Lark, and Telegram adapters on the channel interface, QR-code login, event triggers such as @-mentions, and replies to the source channel | v1 | todo |
+| V2-01 | `Anon` chat service in `src/channels/`: WeChat, Lark, and Telegram adapters as clients of the local service, QR-code login, event triggers such as @-mentions, and replies to the source channel | v1 | todo |
 | V2-02 | Fast-path and slow-path filter for incoming chat messages | V2-01 | todo |
 | V2-03 | Long-term memory shared across sessions, with on-demand recall through the memory hooks | v1 | todo |
 | V2-04 | Long-task fault tolerance (Watchdog) and collaboration or shared state across Workers where needed | v1 | todo |
