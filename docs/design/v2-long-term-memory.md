@@ -61,16 +61,19 @@ Recall crosses sessions but must not leak between people or groups
 
 - **Local surfaces** (CLI/TUI/WebUI on this machine): scope `local`
   (single-user device). Recall searches the current scope first, then
-  `local`.
-- **Chat channels**: memories from a chat are scoped to that chat
-  (`chat:<platform>:<chatId>[:<topicId>]`); DMs additionally write the
-  sender's user scope (`user:<platform>:<senderId>`) for facts the
-  sender states about themselves. Group content is never promoted to
-  `local` or another chat's scope.
-- The hook context therefore needs the scope: extend `MemoryHookContext`
-  with an optional `{ kind, id }` memory scope, threaded from the run
-  input through the in-process bridge (the protocol wire types do not
-  change; this is server-internal).
+  the `shared` tier, then `local`.
+- **Chat channels**: group memories stay isolated in their chat scope
+  (`chat:<platform>:<chatId>[:<topicId>]`) and are never promoted.
+  DMs use the sender's user scope (`user:<platform>:<senderId>`),
+  which the hooks mirror into the **`shared`** tier — so a fact from a
+  Lark DM is findable in a Telegram session, and vice versa. The model
+  can also promote an explicit fact with `memory_remember` (`share=true`).
+- The hook context therefore needs the scope: `MemoryHookContext` and
+  the record entry carry an optional `{ kind, id }` memory scope,
+  threaded from the run input through the in-process bridge (the
+  protocol wire types do not change; this is server-internal). The
+  loopback HTTP bridge cannot transmit it yet (accepted and dropped
+  there, documented in `src/channels/bridge.ts`).
 
 ## Record policy (phase 1)
 
@@ -89,7 +92,36 @@ and the final assistant text per run — with these guards:
 
 Model-extracted "facts" (summarizing turns into durable statements) are
 a phase-2 option once phase-1 recall quality is measured; the store
-schema already tolerates them as ordinary rows.
+schema already tolerates them as ordinary rows. Session summaries from
+automatic context summarization (below) are recorded through the same
+hooks as ordinary rows.
+
+## Model-facing tools and Markdown (implemented)
+
+- **`memory_search`** tool: the Router (and, when composed, Workers)
+  can query memory on demand beyond the automatic recall injection.
+  The tool is bound to the run's scope at registration time — the model
+  cannot reach other chats' scopes — and returns Markdown
+  (`## Memories matching "…"` with bulleted entries).
+- **`memory_remember`** tool: stores one durable fact in the run's
+  scope; `share=true` writes the shared tier instead. Secret-shaped
+  content is refused with a model-visible explanation and never echoed.
+- **Markdown rendering**: automatic recall is injected as a Markdown
+  list under a `## Recalled memory` heading, and
+  `store.exportMarkdown(scope?)` renders the whole store (grouped by
+  scope, chronological) as a Markdown document for model/human reading.
+
+## Automatic context summarization (implemented)
+
+When the Router's estimated context exceeds a budget (default 8000
+tokens by a chars/4 estimate, keeping the most recent 6 messages), the
+loop summarizes older middle turns with the Router model itself,
+replaces them with one `Context summary (earlier conversation)`
+system message, publishes a `router.decision` event, and records the
+summary through the memory hooks (`Session summary: …`) so it also
+becomes durable cross-session memory. Summarization failures leave
+history untouched and never fail the run; it can be tuned or disabled
+per composition (`summarizeContext` in RouterDeps).
 
 ## Recall policy (phase 1)
 
