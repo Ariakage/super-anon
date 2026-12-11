@@ -50,8 +50,16 @@ function zoneOf(absolutePath: string): string {
 
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
 
+// Type-only imports/exports are erased at runtime and create no runtime
+// coupling, so they are exempt from the boundary rules (0018) — this is
+// what lets the client/WebUI use Eden Treaty's end-to-end typing against
+// the server's Elysia app type without importing server code.
+const TYPE_ONLY_STATEMENT =
+  /\b(?:import|export)\s+type\b[\s\S]*?\bfrom\s*["'][^"']+["'];?/g;
+
 function specifiersOf(content: string): string[] {
-  return [...content.matchAll(SPECIFIER)].map((match) => match[1] ?? "");
+  const runtimeContent = content.replace(TYPE_ONLY_STATEMENT, "");
+  return [...runtimeContent.matchAll(SPECIFIER)].map((match) => match[1] ?? "");
 }
 
 interface SourceFile {
