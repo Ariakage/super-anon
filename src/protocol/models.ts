@@ -38,6 +38,16 @@ export interface ModelRegistry {
   models: readonly ModelEntry[];
 }
 
+/**
+ * A memory scope reference carried on a send (server-internal routing
+ * metadata, not model-visible). Kind/id are open strings on the wire;
+ * the server validates them against the known scope kinds.
+ */
+export interface MemoryScopeRef {
+  kind: string;
+  id: string;
+}
+
 /** User-level settings (`settings.json`), editable via the admin API/TUI. */
 export interface AnonSettings {
   /** Model id the Router itself runs on. */

@@ -525,10 +525,15 @@ export function createSessionRequestHandler(
           if (typeof content !== "string") {
             throw badRequest("content must be a string");
           }
+          const memoryScope = parseMemoryScope(body["memoryScope"]);
           // SessionService.sendMessage awaits the whole run; that is the
           // current contract (events still stream over WebSocket meanwhile).
           response = jsonResponse(
-            await service.sendMessage(requiredSessionId(route), { content }),
+            await service.sendMessage(
+              requiredSessionId(route),
+              { content },
+              memoryScope !== undefined ? { memoryScope } : undefined,
+            ),
           );
           status = 200;
           break;
@@ -698,6 +703,39 @@ export function createSessionRequestHandler(
     safeLog(`${request.method} ${redactRequestPath(request.url)} ${status}`);
     return response;
   };
+}
+
+const MEMORY_SCOPE_KINDS: ReadonlySet<string> = new Set([
+  "local",
+  "chat",
+  "user",
+  "session",
+  "shared",
+]);
+
+/** Validate an optional wire memory scope; undefined when absent. */
+function parseMemoryScope(
+  value: unknown,
+): import("../protocol/index.ts").MemoryScopeRef | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isPlainRecord(value)) {
+    throw badRequest("memoryScope must be an object with kind and id");
+  }
+  const kind: unknown = value["kind"];
+  const id: unknown = value["id"];
+  if (
+    typeof kind !== "string" ||
+    !MEMORY_SCOPE_KINDS.has(kind) ||
+    typeof id !== "string" ||
+    id.trim() === ""
+  ) {
+    throw badRequest(
+      "memoryScope kind must be one of local, chat, user, session, shared and id non-empty",
+    );
+  }
+  return { kind, id: id.trim() };
 }
 
 function requiredSessionId(route: ParsedRoute): string {

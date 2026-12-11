@@ -426,6 +426,43 @@ describe("createSessionRequestHandler routing", () => {
     expect(response?.status).toBe(200);
   });
 
+  test("memoryScope in the send body is validated and forwarded to the runner", async () => {
+    const seenScopes: unknown[] = [];
+    const capturingRunner: SessionRunner = async (input) => {
+      seenScopes.push(input.memoryScope);
+      input.sink.publish({ type: "assistant.delta", text: "ok" });
+      input.sink.publish({
+        type: "assistant.completed",
+        text: "ok",
+        finishReason: "stop",
+      });
+      return { status: "completed", text: "ok", turns: 1, toolCalls: 0 };
+    };
+    const { handler, service } = makeHandler(capturingRunner);
+    const { session } = await service.createSession();
+
+    const ok = await handler(
+      authedRequest(`/sessions/${session.id}/messages`, {
+        method: "POST",
+        body: JSON.stringify({
+          content: "hi",
+          memoryScope: { kind: "chat", id: "telegram:1" },
+        }),
+      }),
+    );
+    expect(ok?.status).toBe(200);
+    expect(seenScopes).toEqual([{ kind: "chat", id: "telegram:1" }]);
+
+    const bad = await handler(
+      authedRequest(`/sessions/${session.id}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content: "hi", memoryScope: { kind: "bogus", id: "x" } }),
+      }),
+    );
+    expect(bad?.status).toBe(400);
+    expect(seenScopes).toHaveLength(1);
+  });
+
   test("second send while busy is 409 session_busy, cancel settles the run", async () => {
     const hangingRunner: SessionRunner = (input) =>
       new Promise((resolve) => {

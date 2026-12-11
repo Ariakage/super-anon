@@ -28,6 +28,12 @@ export interface ListSessionsResponse {
 
 export interface SendMessageRequest {
   content: string;
+  /**
+   * Optional memory scope for this run (chat channels pass their
+   * per-chat/per-user scope so recording/recall land in the right
+   * tier). Absent means the store's `local` default.
+   */
+  memoryScope?: import("./models.ts").MemoryScopeRef;
 }
 
 export interface SendMessageResponse {
