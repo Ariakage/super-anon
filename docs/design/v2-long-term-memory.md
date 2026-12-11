@@ -1,24 +1,28 @@
 # V2 long-term memory plan
 
-Status: plan (2026-12-11), not implemented. Builds on
+Status: implemented (V2-03; 2026-12-11). This document began as the
+implementation plan, so it keeps the plan's structure and records the
+behavior that was implemented. Builds on
 [0007](../decisions/0007-shared-long-term-memory.md) and the hooks
-defined in V1-12 (`MemoryHooks.recall/record`, already called by the
-Router loop; recall results today would arrive as a `Recalled memory:`
-system message before the first turn).
+defined in V1-12 (`MemoryHooks.recall/record`, called by the Router
+loop; recall results arrive as a `Recalled memory:` system message
+before the first turn).
 
 ## Goal and non-goals
 
 - Goal: memory that persists across sessions, is shared across surfaces
   on this machine, and is recalled on demand into the Router's context.
-- Non-goals for the first release: embeddings/vector search, automatic
-  summarization by a model, cross-device sync, and shared memory
+- Non-goals for the first release: embeddings/vector search,
+  model-extracted durable facts, cross-device sync, and shared memory
   between different people (see scope rules — that is a privacy
-  decision, not a default).
+  decision, not a default). Automatic context summarization is
+  implemented separately, below.
 
 ## Storage: one SQLite file via `bun:sqlite`
 
-- A single database, `anon.db`, opened by the resident service (the
-  single-instance rule in 0012 means exactly one writer).
+- A single database, `anon.db`: the resident service opens it for
+  memory, and `anon channels` opens the same file for the channel
+  tables.
 - Location (decided in [0016](../decisions/0016-v2-scope-channels-and-memory-store.md)):
   XDG data dir — `$XDG_DATA_HOME/anon/anon.db`, falling back to
   `~/.local/share/anon/anon.db`. (Config files stay in
@@ -34,8 +38,8 @@ Schema (phase 1):
 
 ```sql
 CREATE TABLE memories (
-  id          TEXT PRIMARY KEY,
-  scope_kind  TEXT NOT NULL,          -- 'local' | 'chat' | 'user' | 'session'
+  uid         TEXT UNIQUE NOT NULL,   -- public id; the row's rowid joins the FTS table
+  scope_kind  TEXT NOT NULL,          -- 'local' | 'chat' | 'user' | 'session' | 'shared'
   scope_id    TEXT NOT NULL,          -- e.g. 'telegram:12345' or 'local'
   session_id  TEXT,
   role        TEXT NOT NULL,          -- 'user' | 'assistant'
@@ -45,8 +49,10 @@ CREATE TABLE memories (
   last_accessed_at TEXT,
   access_count INTEGER NOT NULL DEFAULT 0
 );
-CREATE VIRTUAL TABLE memories_fts USING fts5(content, tokenize = 'porter unicode61');
-CREATE TABLE channel_sessions (      -- owned by the channels store, same file family
+CREATE INDEX idx_memories_scope ON memories(scope_kind, scope_id);
+CREATE INDEX idx_memories_created_at ON memories(created_at);
+CREATE VIRTUAL TABLE memories_fts USING fts5(mem_rowid UNINDEXED, content, tokenize = 'porter unicode61');
+CREATE TABLE channel_sessions (      -- owned by the channels store, in the same file
   chat_key TEXT PRIMARY KEY, session_id TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 ```
@@ -70,10 +76,9 @@ Recall crosses sessions but must not leak between people or groups
   can also promote an explicit fact with `memory_remember` (`share=true`).
 - The hook context therefore needs the scope: `MemoryHookContext` and
   the record entry carry an optional `{ kind, id }` memory scope,
-  threaded from the run input through the in-process bridge (the
-  protocol wire types do not change; this is server-internal). The
-  loopback HTTP bridge cannot transmit it yet (accepted and dropped
-  there, documented in `src/channels/bridge.ts`).
+  threaded from the run input through the bridge. The loopback HTTP
+  bridge forwards it as `SendMessageRequest.memoryScope`, which the
+  service validates before the run (`src/channels/bridge.ts`).
 
 ## Record policy (phase 1)
 
@@ -131,19 +136,22 @@ On `recall(query, { sessionId, scope })`:
    (length ≥ 3, max 8 terms, OR semantics). Raw user text is never
    interpolated into SQL — terms are tokenized and quoted, so operators
    and quotes in chat input cannot break or bend the query.
-2. Search the current scope first, then `local` (for chat runs), ranked
-   by FTS5 bm25 with a recency bump; take at most 5 entries and at most
-   ~1500 characters total. Update `last_accessed_at`/`access_count`.
+2. Search the run's scope first, then the `shared` tier, then `local`;
+   each scope returns at most 5 rows ordered by FTS5 bm25 rank (newest
+   first on equal rank), and the merged result keeps at most 5 entries
+   and ~1500 characters in total. Update
+   `last_accessed_at`/`access_count`.
 3. Return entries as strings (`[scope, date] content` one-liners); the
    existing loop already injects them as a `Recalled memory:` system
    message, and hook failures remain non-fatal via `onHookError`.
 
 ## Forgetting and management
 
-- Phase 1: retention is manual. A management surface (CLI
-  `anon memory list|delete` and, later, the API that arrives with the
-  Elysia migration in [0015](../decisions/0015-webui-stack.md)) can list
-  and delete rows by id; deleting a memory also deletes its FTS row.
+- Retention is manual. The management surface is implemented: `GET
+  /admin/memory`, `GET /admin/memory.md`, and `DELETE /admin/memory/:id`
+  on `anon serve` (Bearer-guarded, optional `scopeKind`/`scopeId`
+  filter), the CLI `anon memory list|export|delete`, and the TUI
+  `/memory` command; deleting a memory also deletes its FTS row.
 - No TTL in phase 1. If unbounded growth becomes real, add age-based
   pruning behind a config switch rather than silent expiry.
 
@@ -151,9 +159,9 @@ On `recall(query, { sessionId, scope })`:
 
 1. `src/runtime/memory/` store (open/migrate, record with scrubbing,
    FTS recall with scope merge) implementing `MemoryHooks`, wired as
-   the default hooks in the composed runner when the DB is enabled.
-2. Scope threading from channels (bridge `send(..., scope)`).
-3. Management commands/API.
+   the default hooks in the composed runner when the DB is enabled. Done.
+2. Scope threading from channels (bridge `send(..., scope)`). Done.
+3. Management commands/API. Done.
 
 Tests (temp DBs, offline): record→recall round-trip; scope isolation
 (group A content invisible in group B; local fallback works);

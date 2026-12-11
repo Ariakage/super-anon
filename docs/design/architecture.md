@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the super-anon architecture as confirmed with the user on 2026-12-11, based on a hand-drawn sketch reviewed together and the decisions that followed. It is a design, not a status report: v1 is implemented (headless core, `anon serve`, CLI, TUI, WebUI, Router/Workers, both model backends); the v2 surfaces are not. Actual status lives in [docs/progress.md](../progress.md), and each confirmed direction has a record in [docs/decisions/](../decisions/).
+This document describes the super-anon architecture as confirmed with the user on 2026-12-11, based on a hand-drawn sketch reviewed together and the decisions that followed. It is a design, not a status report: v1 is implemented (headless core, `anon serve`, CLI, TUI, WebUI, Router/Workers, both model backends), and v2 is partly implemented (Telegram and Lark channels with the fast/slow path, long-term memory, the session watchdog); WeChat, collaboration across Workers, and the npm publication are not. Actual status lives in [docs/progress.md](../progress.md), and each confirmed direction has a record in [docs/decisions/](../decisions/).
 
 ## Overview
 
@@ -24,7 +24,7 @@ flowchart TB
     cli["anon CLI"]
     tui["TUI"]
     webui["WebUI, second v1 milestone"]
-    chat["Anon chat service on WeChat, Lark, Telegram, v2"]
+    chat["Anon chat service on Telegram, Lark; WeChat deferred, v2"]
   end
   service["Local service: anon serve, HTTP and WebSocket on 127.0.0.1 with a start token"]
   subgraph runtime["Headless runtime: src/runtime"]
@@ -35,7 +35,7 @@ flowchart TB
     native["Native Workers on picked models"]
     harness["ACP Workers: third-party harnesses"]
     access["Model access layer: protocol adapters"]
-    memory[("Memory hooks; long-term memory in v2")]
+    memory[("Memory hooks; long-term memory store (v2)")]
   end
   web["Online benchmark lookup through search and fetch"]
   magpie["Magpie gateway, connect-only"]
@@ -84,7 +84,7 @@ flowchart TB
 - **`anon` CLI**: one-shot commands with line-based output, printing each Worker's status while Workers run.
 - **TUI**: an interactive conversation in the terminal, showing concurrent Workers' status and streamed output.
 - **WebUI** (second v1 milestone): a local management and chat interface in the browser. It shows the current session and each Worker's kind, state, model, and elapsed time live, and the user can start a conversation from it.
-- **`Anon` chat service** (v2): a resident bot service on WeChat, Lark (Feishu), and Telegram, triggered by events such as an @-mention. It has QR-code login, a fast-path and slow-path filter, and replies to the source channel.
+- **`Anon` chat service** (v2): a bot service on Telegram and Lark (Feishu) in the first v2 release, with WeChat deferred ([0016](../decisions/0016-v2-scope-channels-and-memory-store.md)), triggered by events such as an @-mention. It has a fast-path and slow-path filter and replies to the source channel. It runs as `anon channels`, a client of a running `anon serve`; QR-code login belongs to the deferred WeChat route.
 
 ### Router and Workers
 
@@ -136,7 +136,7 @@ Model access has one interface, with an adapter per protocol (OpenAI Chat Comple
 
 ### Long-term memory (v2)
 
-Memory persists across sessions, is shared across surfaces and channels, and is recalled on demand ([0007](../decisions/0007-shared-long-term-memory.md)). v1 defines only the hooks where it plugs into the Router's loop.
+Memory persists across sessions, is shared across surfaces and channels, and is recalled on demand ([0007](../decisions/0007-shared-long-term-memory.md)). v1 defined only the hooks where it plugs into the Router's loop; the v2 store behind them is implemented (V2-03) as one `bun:sqlite` database at the XDG data path with FTS5 recall, per-chat/user/local scopes plus a shared tier, secret-shaped content refused at record time, model-facing `memory_search`/`memory_remember` tools, and a management surface (admin API, `anon memory`, TUI `/memory`). See [v2-long-term-memory.md](v2-long-term-memory.md).
 
 ### Source layout
 
@@ -177,7 +177,7 @@ A test enforces the import boundaries.
 
 ### Chat task (v2)
 
-1. A chat event, such as an @-mention in a WeChat, Lark, or Telegram group, reaches the chat service.
+1. A chat event, such as an @-mention in a Telegram or Lark group, reaches the chat service (`anon channels`).
 2. The fast path or the slow path handles it. Work for the Router goes through the Session API.
 3. The Router dispatches Workers as in a CLI task, with memory recalled on demand.
 4. The answer goes back to the source channel.
@@ -190,21 +190,29 @@ Scope per phase follows [0008](../decisions/0008-v1-core-skeleton-scope.md); the
 | --- | --- |
 | v1, first milestone | Headless runtime with the event stream and Session API; the local service `anon serve`; the CLI and a basic TUI; the Router with prompt assembly; the `model-selector` MCP; concurrent native and ACP Workers with guardrails; both model backends (Magpie connect-only, direct endpoints); memory hooks defined, not implemented |
 | v1, second milestone | WebUI dashboard and chat |
-| v2 | `Anon` chat service with WeChat, Lark, and Telegram; long-term memory with on-demand recall; Watchdog and collaboration across Workers |
+| v2 | `Anon` chat service with Telegram and Lark first, WeChat deferred ([0016](../decisions/0016-v2-scope-channels-and-memory-store.md)); long-term memory with on-demand recall; Watchdog and collaboration across Workers |
 
 ## Open questions
 
-These are undecided. Each gets its own decision record once settled.
+These are undecided. Each gets its own decision record once settled; the ones settled since this document was written are listed after them.
 
 - The full event schema, replay after reconnecting, and protocol versioning.
-- Whether the CLI and the TUI start the service when it is not running, how local clients find its port and token, and whether it stops when idle.
-- The command layout, for example whether `anon` without arguments opens the TUI and which command opens the WebUI.
-- Where the WebUI's browser code is bundled and how the service serves it.
+- Whether the TUI should start the service when it is not running (the CLI does; the TUI and `anon channels` only discover it), and whether the service stops when idle.
+- Whether a command should open the WebUI in a browser: `anon serve` serves it and nothing opens it today.
 - How much of the Worker report format goes to ACP Workers, how prompt regression evaluations run, and whether Worker reports have a size limit.
-- The keys and shape of `magpie.json`, how hot reload treats requests in flight and an invalid file, whether the configuration folder follows `XDG_CONFIG_HOME`, the plugin's npm name, and the minimum Magpie version.
+- The Magpie plugin's npm name and the minimum Magpie version.
 - How anon picks the protocol for each gateway model, and whether direct endpoints stay available while connected to Magpie.
-- The task types and default weights for ranking, the registry's schema, the search provider behind MCP Search, and whether the Router picks models for ACP Workers.
+- Which search provider backs MCP Search, whether the Router picks models for ACP Workers, and whether the ranking's pinned task types and default weights should change.
 - Which ACP client capabilities (file system access, terminals) anon offers harnesses in v1.
 - The exact Worker limit defaults and whether users override them, whether failure reports include partial output, how the CLI shows status when its output is not a terminal, how the Router splits work and checks reports, and what a work item records.
 - Whether anon should grow its own full agent/harness beyond the Router loop and native Workers: a tool-rich first-party harness (file read/write/edit, shell execution, code search) comparable to the ACP harnesses it delegates to, and possibly an ACP **agent** surface so other clients (e.g. Zed) can drive anon itself. Today anon's own loop is deliberately tool-poor (dispatch, model ranking, and memory tools only; native Workers get an empty registry in the default composition) and substantive work is delegated over ACP. Settling this decides whether a later version invests in first-party tools or stays a thin router over external harnesses.
-- For v2: what the fast and slow paths handle, who may trigger what in group chats, each platform's integration method and terms of use, how chats map to sessions, and memory storage, recall, and isolation.
+- For v2: the WeChat form factor once it is scheduled (iLink DM vs WeCom groups), after a verification spike, and whether local-surface sessions should write a `user` scope distinct from `local`.
+
+Settled since this document was written:
+
+- Local clients find the service's port and token through the user-only state file of [0012](../decisions/0012-resident-local-service.md).
+- The command layout: `anon` without arguments opens the TUI, `anon serve` hosts the local service and the WebUI, `anon channels` runs the chat adapters, and every other command runs through the CLI.
+- The WebUI's browser code is bundled by Bun's HTML entry (React + Tailwind) at service startup and served by the service ([0015](../decisions/0015-webui-stack.md) revisit path).
+- `magpie.json`'s keys and shape, hot reload of an invalid file and of requests in flight, and the XDG-first path with the canonical fallback ([0003](../decisions/0003-connect-to-magpie-as-an-agent.md)).
+- The model registry's schema, with tags and per-model effort added in [0017](../decisions/0017-model-admin-and-live-settings.md).
+- For v2: what the fast and slow paths handle, who may trigger what in group chats (mention gate plus deny-by-default allowlists), each platform's integration method (Telegram long polling, Lark WebSocket long connection), how chats map to sessions, and memory storage, recall, and isolation ([0016](../decisions/0016-v2-scope-channels-and-memory-store.md)).
