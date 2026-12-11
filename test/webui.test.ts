@@ -15,6 +15,7 @@ import {
   type WebUiAssets,
 } from "../src/server/index.ts";
 import { WebUiState, formatElapsed } from "../src/web/view.ts";
+import { parseTokenJson } from "../src/web/main.ts";
 
 const completeRunner: SessionRunner = async () => ({
   status: "completed",
@@ -25,7 +26,7 @@ const completeRunner: SessionRunner = async () => ({
 
 const fixtureAssets: WebUiAssets = {
   htmlTemplate:
-    '<html><script>window.__ANON_TOKEN__ = __ANON_TOKEN_JSON__;</script><script type="module" src="/webui.js"></script></html>',
+    '<html><script type="application/json" id="anon-token">__ANON_TOKEN_JSON__</script><script type="module" src="/webui.js"></script></html>',
   javascript: "console.log('webui-fixture');",
 };
 
@@ -183,10 +184,22 @@ describe("WebUI page routes", () => {
     expect(missing?.status).toBe(404);
   });
 
+  test("parseTokenJson extracts the injected token and rejects junk", () => {
+    expect(parseTokenJson('"abc123"')).toBe("abc123");
+    expect(parseTokenJson("")).toBe("");
+    expect(parseTokenJson(null)).toBe("");
+    expect(parseTokenJson("not json")).toBe("");
+    expect(parseTokenJson("123")).toBe("");
+  });
+
   test("real assets bundle from src/web", async () => {
     const assets = await loadWebUiAssets();
     expect(assets.htmlTemplate).toContain('id="transcript"');
     expect(assets.htmlTemplate).toContain("__ANON_TOKEN_JSON__");
+    // Token delivery uses a JSON data block, not an inline script
+    // (which the page's own CSP would block).
+    expect(assets.htmlTemplate).toContain('type="application/json" id="anon-token"');
+    expect(assets.htmlTemplate).not.toContain("<script>window.__ANON_TOKEN__");
     expect(assets.javascript).toContain("no sessions");
     expect(assets.javascript.length).toBeGreaterThan(1000);
   });

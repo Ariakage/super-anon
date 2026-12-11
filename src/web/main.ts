@@ -9,7 +9,27 @@ import { WebUiState } from "./view.ts";
  * or, for manual debugging, a `?token=` query parameter.
  */
 
+/** Parse the injected token JSON text (a JSON string literal). */
+export function parseTokenJson(text: string | null | undefined): string {
+  if (text === null || text === undefined || text.trim() === "") {
+    return "";
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "string" ? parsed : "";
+  } catch {
+    return "";
+  }
+}
+
 function pageToken(): string {
+  // Primary channel: the JSON data block the server injects into the
+  // page (an inline classic script would be blocked by our own CSP).
+  const block = document.getElementById("anon-token");
+  const fromBlock = parseTokenJson(block?.textContent);
+  if (fromBlock.length > 0) {
+    return fromBlock;
+  }
   const injected: unknown = (globalThis as { __ANON_TOKEN__?: unknown }).__ANON_TOKEN__;
   if (typeof injected === "string" && injected.length > 0) {
     return injected;
