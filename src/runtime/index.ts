@@ -1,3 +1,8 @@
-// The headless core lives here: model access (V1-02), tools (V1-03),
-// the Router loop (V1-04), and Workers (V1-11). See 0011 and 0013.
-export {};
+/**
+ * The headless core (0011, 0013): model access (V1-02), the model
+ * registry (V1-07), and the tool runtime (V1-03). The Router loop
+ * (V1-04) and Workers (V1-11) land here as they are implemented.
+ */
+export * from "./model-access/index.ts";
+export * from "./model-registry/index.ts";
+export * from "./tools/index.ts";
