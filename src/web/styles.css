@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/*
+ * Two palettes under one set of names. `data-theme` on the root element
+ * picks one explicitly ("light" or "dark"); without the attribute the OS
+ * preference decides, so the light values appear twice below (once for
+ * the explicit choice, once inside the media query) — keep them in sync.
+ */
 :root {
   color-scheme: dark;
 
@@ -21,9 +27,18 @@
 
   --accent: #5aa9ff;
   --accent-soft: rgba(90, 169, 255, 0.14);
+  --accent-border: rgba(90, 169, 255, 0.45);
   --ok: #4cc27a;
+  --ok-soft: rgba(76, 194, 122, 0.1);
+  --ok-border: rgba(76, 194, 122, 0.45);
   --warn: #e3ad45;
   --err: #f47070;
+  --err-soft: rgba(244, 112, 112, 0.1);
+  --err-border: rgba(244, 112, 112, 0.45);
+
+  --primary-hover: #ffffff;
+  --scrollbar-thumb: #2c3440;
+  --selection: rgba(90, 169, 255, 0.3);
 
   /* One radius for panels and controls, one smaller for badges. */
   --radius: 6px;
@@ -34,6 +49,72 @@
     system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --surface-3: #e3e7ed;
+  --field: #ffffff;
+  --border: #dde2e9;
+  --border-strong: #9aa4b2;
+
+  --text: #151a21;
+  --text-2: #47515f;
+  --text-3: #5f6979;
+  --placeholder: #8a94a3;
+
+  --accent: #1a5fd0;
+  --accent-soft: rgba(26, 95, 208, 0.12);
+  --accent-border: rgba(26, 95, 208, 0.45);
+  --ok: #15703f;
+  --ok-soft: rgba(21, 112, 63, 0.1);
+  --ok-border: rgba(21, 112, 63, 0.45);
+  --warn: #8a5d00;
+  --err: #c62828;
+  --err-soft: rgba(198, 40, 40, 0.08);
+  --err-border: rgba(198, 40, 40, 0.45);
+
+  --primary-hover: #2b323c;
+  --scrollbar-thumb: #c3cad4;
+  --selection: rgba(26, 95, 208, 0.22);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+
+    --bg: #f4f6f8;
+    --surface: #ffffff;
+    --surface-2: #eef1f5;
+    --surface-3: #e3e7ed;
+    --field: #ffffff;
+    --border: #dde2e9;
+    --border-strong: #9aa4b2;
+
+    --text: #151a21;
+    --text-2: #47515f;
+    --text-3: #5f6979;
+    --placeholder: #8a94a3;
+
+    --accent: #1a5fd0;
+    --accent-soft: rgba(26, 95, 208, 0.12);
+    --accent-border: rgba(26, 95, 208, 0.45);
+    --ok: #15703f;
+    --ok-soft: rgba(21, 112, 63, 0.1);
+    --ok-border: rgba(21, 112, 63, 0.45);
+    --warn: #8a5d00;
+    --err: #c62828;
+    --err-soft: rgba(198, 40, 40, 0.08);
+    --err-border: rgba(198, 40, 40, 0.45);
+
+    --primary-hover: #2b323c;
+    --scrollbar-thumb: #c3cad4;
+    --selection: rgba(26, 95, 208, 0.22);
+  }
 }
 
 html,
@@ -147,6 +228,10 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+}
+
+.kv-theme {
+  align-items: center;
 }
 
 .kv-label {
@@ -270,24 +355,56 @@ body {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--primary-hover);
 }
 
 .btn-danger {
-  border-color: rgba(244, 112, 112, 0.45);
+  border-color: var(--err-border);
   color: var(--err);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(244, 112, 112, 0.1);
+  background: var(--err-soft);
 }
 
 .btn:focus-visible,
 .nav-item:focus-visible,
 .session-item:focus-visible,
-.tile:focus-visible {
+.tile:focus-visible,
+.seg-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* Segmented control (theme switch): one bordered track, the pressed option filled. */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field);
+}
+
+.seg-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .input,
@@ -401,19 +518,19 @@ body {
 }
 
 .badge-ok {
-  border-color: rgba(76, 194, 122, 0.45);
-  background: rgba(76, 194, 122, 0.1);
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
   color: var(--ok);
 }
 
 .badge-err {
-  border-color: rgba(244, 112, 112, 0.45);
-  background: rgba(244, 112, 112, 0.1);
+  border-color: var(--err-border);
+  background: var(--err-soft);
   color: var(--err);
 }
 
 .badge-accent {
-  border-color: rgba(90, 169, 255, 0.45);
+  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -428,6 +545,14 @@ body {
 
 .dot-live {
   background: var(--ok);
+  /* The live dot breathes; nothing else in the console moves on its own. */
+  animation: dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .notice {
@@ -443,7 +568,7 @@ body {
 
 .notice-error {
   border-left-color: var(--err);
-  color: #ffb8b8;
+  color: var(--err);
 }
 
 /* Home */
@@ -509,6 +634,11 @@ body {
   flex: none;
   color: var(--accent);
   font-weight: 500;
+  transition: transform 120ms ease;
+}
+
+.tile:hover .tile-open {
+  transform: translateX(2px);
 }
 
 .dl {
@@ -737,6 +867,11 @@ body {
   border-radius: var(--radius);
   background: var(--bg);
   font-size: 12px;
+}
+
+/* A running Worker keeps the accent border while it works. */
+.worker:has(.badge-accent) {
+  border-color: var(--accent-border);
 }
 
 .worker-head {
@@ -977,7 +1112,7 @@ body {
 /* Scrollbars: thin, no chrome. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2c3440 transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -988,7 +1123,7 @@ body {
 *::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 999px;
-  background: #2c3440;
+  background: var(--scrollbar-thumb);
   background-clip: content-box;
 }
 
@@ -997,7 +1132,7 @@ body {
 }
 
 ::selection {
-  background: rgba(90, 169, 255, 0.3);
+  background: var(--selection);
 }
 
 /* Narrow windows: shrink the chat rails, then stack them, then turn the rail into a top bar. */
@@ -1127,6 +1262,7 @@ body {
   .sidebar {
     width: auto;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     border-right: 0;
     border-bottom: 1px solid var(--border);
@@ -1136,13 +1272,27 @@ body {
     padding: 8px 4px 8px 12px;
   }
 
-  .brand-sub,
+  .brand-sub {
+    display: none;
+  }
+
+  /* The status rows fold away; the theme switch stays, on its own line. */
   .sidebar-foot {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    margin-top: 0;
+    padding: 0 12px 8px;
+    border-top: 0;
+  }
+
+  .sidebar-foot .kv:not(.kv-theme) {
     display: none;
   }
 
   .nav {
     flex: 1;
+    min-width: 0;
     flex-direction: row;
     gap: 0;
     padding: 4px 4px;
@@ -1176,7 +1326,12 @@ body {
   .tile,
   .input,
   .select,
-  .textarea {
+  .textarea,
+  .tile-open {
     transition: none;
+  }
+
+  .dot-live {
+    animation: none;
   }
 }

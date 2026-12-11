@@ -66,4 +66,19 @@ describe("WebUiApp (React)", () => {
     expect(html).toContain("sessions:");
     expect(html).toContain("connecting");
   });
+
+  test("renders the theme segmented control with Auto pressed by default", () => {
+    const html = renderToString(<WebUiApp client={fakeClient} />);
+    expect(html).toContain("aria-label=\"Theme\"");
+    expect(html).toContain(">Auto<");
+    expect(html).toContain(">Light<");
+    expect(html).toContain(">Dark<");
+    expect(html).toContain('aria-pressed="true"');
+    // Auto (system) is the default pressed option: it is the only
+    // button rendered pressed, and it carries the Auto label.
+    const pressed = [
+      ...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)<\/button>/g),
+    ].map((match) => match[1]);
+    expect(pressed).toEqual(["Auto"]);
+  });
 });

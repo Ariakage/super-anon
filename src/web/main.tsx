@@ -2,6 +2,7 @@
 import { createRoot } from "react-dom/client";
 import { SessionClient } from "../client/index.ts";
 import { WebUiApp } from "./App.tsx";
+import { applyThemePreference, readThemePreference } from "./theme.ts";
 import "./styles.css";
 
 /**
@@ -47,6 +48,7 @@ export function mountWebUi(): void {
   if (rootElement === null) {
     throw new Error("WebUI root element #root is missing");
   }
+  applyThemePreference(readThemePreference());
   const root = createRoot(rootElement);
   let client: SessionClient;
   try {

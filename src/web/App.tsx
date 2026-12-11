@@ -21,6 +21,13 @@ import type {
   SendMessageResponse,
 } from "../protocol/index.ts";
 import { WebUiState, formatElapsed } from "./view.ts";
+import {
+  THEME_OPTIONS,
+  applyThemePreference,
+  readThemePreference,
+  storeThemePreference,
+  type ThemePreference,
+} from "./theme.ts";
 
 /**
  * The subset of {@link SessionClient} the WebUI consumes (0013: the web
@@ -178,6 +185,14 @@ export function WebUiApp(props: { client: WebUiClient }) {
   const [sessionTitle, setSessionTitle] = useState("");
   const [message, setMessage] = useState("");
   const [admin, setAdmin] = useState<AdminData>(emptyAdmin);
+  const [theme, setTheme] = useState<ThemePreference>(() =>
+    readThemePreference(),
+  );
+
+  useEffect(() => {
+    applyThemePreference(theme);
+    storeThemePreference(theme);
+  }, [theme]);
 
   const bump = useCallback((): void => {
     setVersion((version) => version + 1);
@@ -360,6 +375,24 @@ export function WebUiApp(props: { client: WebUiClient }) {
           ))}
         </div>
         <div className="sidebar-foot">
+          <div className="kv kv-theme">
+            <span className="kv-label">theme:</span>
+            <div className="seg" role="group" aria-label="Theme">
+              {THEME_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="seg-btn"
+                  aria-pressed={theme === option.value}
+                  onClick={() => {
+                    setTheme(option.value);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="kv">
             <span className="kv-label">router:</span>
             <span className="kv-value" title={settings?.routerModel ?? "—"}>
