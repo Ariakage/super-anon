@@ -35,20 +35,26 @@ export const agent = {
 };
 
 // Protocol per model, derived from the gateway paths the model natively
-// speaks (`native_endpoints` in the catalog entry). The gateway
-// translates Chat Completions for any model, so that is the fallback
-// when a model lists no endpoints.
+// speaks (`native_endpoints` in the catalog entry). Preference order is
+// Anthropic Messages first, then the others; a model listing only one
+// kind of endpoint uses that kind. When a model lists no endpoints (or
+// the catalog carries none), DEFAULT_PROTOCOL applies. To change the
+// default, edit this one line: "anthropic-messages" (default),
+// "openai-chat", "openai-responses", or "gemini". The gateway translates
+// requests between APIs, so any of these reaches any model.
+const DEFAULT_PROTOCOL = "anthropic-messages";
+
 function protocolFor(model) {
   const endpoints = Array.isArray(model?.native_endpoints)
     ? model.native_endpoints
     : [];
   const has = (needle) =>
     endpoints.some((path) => typeof path === "string" && path.includes(needle));
+  if (has("/messages")) return "anthropic-messages";
   if (has("/chat/completions")) return "openai-chat";
   if (has("/responses")) return "openai-responses";
-  if (has("/messages")) return "anthropic-messages";
   if (has("generateContent")) return "gemini";
-  return "openai-chat";
+  return DEFAULT_PROTOCOL;
 }
 
 export function connect({ gateway, models }) {

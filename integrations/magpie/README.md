@@ -50,8 +50,11 @@ the documented `agent` fields used above (`id`, `name`, `bin`, `config`,
 (each with an `id`), and `agent` (`id`, `config`), and that it is called
 again when Magpie's models change. `connect` here writes each model as
 `{id, protocol}`, deriving the protocol from the model's
-`native_endpoints` (Chat Completions fallback when a model lists none);
-direct endpoints are the other model source
+`native_endpoints` with Anthropic Messages preferred when several are
+listed. When a model lists none, the `DEFAULT_PROTOCOL` constant at the
+top of `agent.js` applies (default `anthropic-messages`; edit that one
+line to change it to `openai-chat`, `openai-responses`, or `gemini`).
+Direct endpoints are the other model source
 ([0009](../../docs/decisions/0009-model-access-magpie-first.md)).
 
 Assumed, not verified: that `anon` is not one of Magpie's built-in agent

@@ -61,6 +61,10 @@ describe("Magpie agent plugin manifest", () => {
       models: [
         { id: "openai/gpt-example", native_endpoints: ["/v1/chat/completions"] },
         { id: "anthropic/claude-example", native_endpoints: ["/v1/messages"] },
+        {
+          id: "multi/example",
+          native_endpoints: ["/v1/chat/completions", "/v1/messages"],
+        },
         { id: "google/gemini-example" },
       ],
       agent: { id: "anon", config: "~/.config/anon/magpie.json" },
@@ -72,8 +76,10 @@ describe("Magpie agent plugin manifest", () => {
       models: [
         { id: "openai/gpt-example", protocol: "openai-chat" },
         { id: "anthropic/claude-example", protocol: "anthropic-messages" },
-        // No native_endpoints listed: Chat Completions is the fallback.
-        { id: "google/gemini-example", protocol: "openai-chat" },
+        // Both endpoints listed: Anthropic Messages wins by preference.
+        { id: "multi/example", protocol: "anthropic-messages" },
+        // No native_endpoints listed: DEFAULT_PROTOCOL (anthropic-messages).
+        { id: "google/gemini-example", protocol: "anthropic-messages" },
       ],
     });
 
@@ -84,7 +90,8 @@ describe("Magpie agent plugin manifest", () => {
     expect(config.models).toEqual([
       { id: "openai/gpt-example", protocol: "openai-chat" },
       { id: "anthropic/claude-example", protocol: "anthropic-messages" },
-      { id: "google/gemini-example", protocol: "openai-chat" },
+      { id: "multi/example", protocol: "anthropic-messages" },
+      { id: "google/gemini-example", protocol: "anthropic-messages" },
     ]);
   });
 });
