@@ -19,10 +19,10 @@ system message before the first turn).
 
 - A single database, `anon.db`, opened by the resident service (the
   single-instance rule in 0012 means exactly one writer).
-- Location: XDG data dir — `$XDG_DATA_HOME/anon/anon.db`, falling back to
+- Location (decided in [0016](../decisions/0016-v2-scope-channels-and-memory-store.md)):
+  XDG data dir — `$XDG_DATA_HOME/anon/anon.db`, falling back to
   `~/.local/share/anon/anon.db`. (Config files stay in
-  `~/.config/anon/`; memory is data, not configuration. The exact path
-  is an open decision below.)
+  `~/.config/anon/`; memory is data, not configuration.)
 - `PRAGMA user_version = 1` for schema versioning; WAL journal mode.
 - Why SQLite over JSON/JSONL files: indexed FTS5 recall without scanning
   everything, atomic writes, and zero new dependencies (`bun:sqlite` is
@@ -131,10 +131,10 @@ update; migration from an empty file.
 
 ## Open decisions
 
-- Database location: XDG data dir (`~/.local/share/anon/anon.db`)
-  vs beside other anon files in `~/.config/anon/` for simplicity.
 - Whether local-surface sessions should also write a `user` scope
   distinct from `local` (only matters once multiple local users exist).
-- Channel session mapping: same database file (one store module owns
-  both tables) vs the channels zone's own file — implementation detail
-  for V2-01, either way behind the same `bun:sqlite` store pattern.
+
+Resolved in [0016](../decisions/0016-v2-scope-channels-and-memory-store.md):
+database location is the XDG data dir, and the channel session mapping
+lives in the same `anon.db` file (its own table, written by the
+channels store module).

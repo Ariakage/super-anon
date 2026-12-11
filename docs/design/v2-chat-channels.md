@@ -8,8 +8,10 @@ for V2-01 (channel adapters) and V2-02 (fast/slow path) from
 
 ## Goal and non-goals
 
-- Goal: the resident `Anon` bot service on Telegram, Lark (Feishu), and
-  WeChat. A message addressed to the bot in a DM or group becomes work
+- Goal: the resident `Anon` bot service on Telegram and Lark (Feishu)
+  in the first v2 release; WeChat is deferred (see the WeChat section
+  and [0016](../decisions/0016-v2-scope-channels-and-memory-store.md)).
+  A message addressed to the bot in a DM or group becomes work
   for the Router through the Session API; the answer goes back to the
   source channel ([0005](../decisions/0005-router-and-workers.md),
   [0006](../decisions/0006-surfaces.md)).
@@ -53,8 +55,9 @@ interface ChannelAdapter {
 Framework pieces, implemented once in `src/channels/`:
 
 - **Session mapping**: `platform:chatId[:topicId]` -> anon session id,
-  persisted in a small SQLite store (`bun:sqlite`, user-only file) owned
-  by the channels zone, so a chat keeps its conversation across restarts.
+  persisted in the shared `anon.db` SQLite file (XDG data dir, see
+  [v2-long-term-memory.md](v2-long-term-memory.md)) via a store module
+  in the channels zone, so a chat keeps its conversation across restarts.
 - **Dedupe**: processed platform message ids are recorded; replays
   (Telegram re-delivery, Lark WS reconnect) are dropped.
 - **Reply path**: subscribe to the session, collect the final
@@ -105,24 +108,24 @@ The filter runs in the framework before anything reaches the Router:
 - Implementation uses the official Lark SDK for the WS framing; that
   dependency is scoped to `src/channels/` and decided when V2-01 lands.
 
-### WeChat — official iLink (ClawBot) first, unofficial protocols excluded
+### WeChat — deferred after the first v2 release
 
-Research (2026-12-11) shows three routes, with very different risk:
+Decision ([0016](../decisions/0016-v2-scope-channels-and-memory-store.md)):
+the first v2 release ships Telegram + Lark only. Research (2026-12-11)
+found three routes, with very different risk, to revisit later:
 
 1. **Official iLink / ClawBot plugin** (released March 2026): personal
    accounts authorize a bot via WeChat Settings → Plugins → WeChat
    ClawBot; messages flow over a server-side HTTP/JSON API
-   (`ilinkai.weixin.qq.com`). This is the only personal-account route
-   without ban risk, and it needs a verification spike (docs/terms,
-   group support, rate limits) before implementation. It may be DM-only
-   in practice; if groups are unsupported, WeChat starts as a DM channel.
+   (`ilinkai.weixin.qq.com`). The only personal-account route without
+   ban risk, but it needs a verification spike (docs/terms, group
+   support, rate limits) and may be DM-only in practice.
 2. **WeCom (Enterprise WeChat) self-built app**: official, but reaches
    only enterprise members — a different audience than personal chats.
-   Viable fallback if iLink cannot serve the group use case.
 3. **Unofficial iPad/hook protocols**: explicitly prohibited by
    WeChat's terms and actively enforced (warnings and bans, automated
-   replies named). Excluded by default; only ever on a disposable
-   account with explicitly accepted risk, which is not the plan.
+   replies named). Excluded; only ever on a disposable account with
+   explicitly accepted risk, which is not the plan.
 
 ## Configuration
 
@@ -136,7 +139,8 @@ settles their shape. Secrets are never logged (same rule as endpoints).
 
 1. Framework + Telegram (mapping store, dedupe, bridge, fast path).
 2. Lark over WebSocket.
-3. WeChat iLink spike → implementation (or WeCom fallback decision).
+3. WeChat: deferred — revisit with an iLink verification spike when a
+   later release schedules it.
 
 Tests: normalized-event handling and reply chunking with fake platform
 clients injected per adapter (fake `fetch` for Telegram's HTTP API),
@@ -145,8 +149,8 @@ No live platform calls in the default suite (same rule as ACP acceptance).
 
 ## Open decisions
 
-- WeChat form factor after the iLink spike: DM-only iLink vs WeCom
-  groups vs both.
 - Allowlist defaults: deny-by-default per platform, with the owner
   opting chats/users in — confirm this is the desired default.
 - Whether `/new` also clears the chat's memory scope or only its session.
+- WeChat form factor when it is scheduled (iLink DM vs WeCom groups),
+  after a verification spike.
