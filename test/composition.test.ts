@@ -1,0 +1,199 @@
+import { describe, expect, test } from "bun:test";
+import {
+  createFakeModelClient,
+  SessionService,
+  type ModelClient,
+  type ModelEvent,
+  type ModelRegistry,
+  type ProviderConfig,
+  type RouterEventInput,
+  type WorkerRunner,
+} from "../src/runtime/index.ts";
+import { createComposedSessionRunner } from "../src/server/index.ts";
+
+const providerConfig: ProviderConfig = {
+  endpoints: [
+    {
+      name: "test",
+      baseUrl: "https://provider.test/v1",
+      apiKey: "test-key",
+      protocol: "openai-chat",
+      models: ["router-model", "worker-model", "cheap-model"],
+    },
+  ],
+};
+
+const modelRegistry: ModelRegistry = {
+  models: [
+    { id: "router-model", benchmarks: { reasoning: 50 } },
+    { id: "worker-model", benchmarks: { coding: 95, reasoning: 80 } },
+    { id: "cheap-model", benchmarks: { coding: 10 } },
+  ],
+};
+
+function fakeRouterClient(seenToolContents: string[]): ModelClient {
+  return createFakeModelClient((_endpoint, request) => {
+    const toolMessage = request.messages.find((message) => message.role === "tool");
+    if (toolMessage === undefined) {
+      return [
+        {
+          type: "tool_call",
+          call: {
+            id: "dispatch-1",
+            name: "dispatch_workers",
+            arguments: {
+              subtasks: [
+                { title: "Research", task: "Find the thing", taskType: "coding" },
+              ],
+            },
+          },
+        },
+        { type: "done", finishReason: "tool_calls" },
+      ] satisfies ModelEvent[];
+    }
+    seenToolContents.push(toolMessage.content);
+    return [
+      { type: "text_delta", text: "final answer" },
+      { type: "done", finishReason: "stop" },
+    ] satisfies ModelEvent[];
+  });
+}
+
+function stubNativeRunner(seenModelIds: (string | undefined)[]): WorkerRunner {
+  return {
+    kind: "native",
+    run: async (item) => {
+      seenModelIds.push(item.modelId);
+      return {
+        status: "completed",
+        report: {
+          summary: `did "${item.task}" on ${item.modelId ?? "no model"}`,
+          artifacts: [],
+          errors: [],
+        },
+      };
+    },
+  };
+}
+
+describe("createComposedSessionRunner", () => {
+  test("router dispatches via the selector picker to a native worker end to end", async () => {
+    const seenToolContents: string[] = [];
+    const seenModelIds: (string | undefined)[] = [];
+    const events: RouterEventInput[] = [];
+    const runner = createComposedSessionRunner({
+      modelClient: fakeRouterClient(seenToolContents),
+      providerConfig,
+      modelRegistry,
+      routerModelId: "router-model",
+      nativeRunner: stubNativeRunner(seenModelIds),
+    });
+
+    const result = await runner({
+      sessionId: "s1",
+      userText: "research the thing",
+      sink: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+
+    expect(result.status).toBe("completed");
+    expect(result.text).toBe("final answer");
+    // The selector picker chose the top coding model for the subtask.
+    expect(seenModelIds).toEqual(["worker-model"]);
+    const selection = events.find((event) => event.type === "model.selection");
+    expect(selection?.type).toBe("model.selection");
+    if (selection?.type === "model.selection") {
+      expect(selection.selection.pick).toBe("worker-model");
+      expect(selection.selection.taskType).toBe("coding");
+    }
+    expect(events.map((event) => event.type)).toContain("worker.completed");
+    // The combined worker report reached the Router as the tool result.
+    expect(seenToolContents).toHaveLength(1);
+    expect(seenToolContents[0]).toContain("Completed 1/1 workers.");
+    expect(seenToolContents[0]).toContain("[done] Research (worker-model): did");
+    expect(seenToolContents[0]).toContain("on worker-model");
+  });
+
+  test("selection is published before the worker is queued", async () => {
+    const types: string[] = [];
+    const runner = createComposedSessionRunner({
+      modelClient: fakeRouterClient([]),
+      providerConfig,
+      modelRegistry,
+      routerModelId: "router-model",
+      nativeRunner: stubNativeRunner([]),
+    });
+    await runner({
+      sessionId: "s1",
+      userText: "research",
+      sink: {
+        publish: (event) => {
+          types.push(event.type);
+        },
+      },
+    });
+    expect(types.indexOf("model.selection")).toBeLessThan(types.indexOf("worker.queued"));
+    expect(types.indexOf("worker.queued")).toBeLessThan(types.indexOf("worker.started"));
+    expect(types.indexOf("worker.started")).toBeLessThan(
+      types.indexOf("worker.completed"),
+    );
+  });
+
+  test("without a router model the run fails honestly and publishes nothing", async () => {
+    const events: RouterEventInput[] = [];
+    const runner = createComposedSessionRunner({ providerConfig, modelRegistry });
+    const result = await runner({
+      sessionId: "s1",
+      userText: "hello",
+      sink: {
+        publish: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("ANON_ROUTER_MODEL");
+    expect(events).toEqual([]);
+  });
+
+  test("a router model with no endpoint fails with a clear error", async () => {
+    const runner = createComposedSessionRunner({
+      providerConfig: { endpoints: [] },
+      routerModelId: "ghost-model",
+    });
+    const result = await runner({
+      sessionId: "s1",
+      userText: "hello",
+      sink: { publish: () => {} },
+    });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain('no endpoint configured for model "ghost-model"');
+  });
+
+  test("through SessionService, worker and assistant events arrive in order", async () => {
+    const runner = createComposedSessionRunner({
+      modelClient: fakeRouterClient([]),
+      providerConfig,
+      modelRegistry,
+      routerModelId: "router-model",
+      nativeRunner: stubNativeRunner([]),
+    });
+    const service = new SessionService({ runner });
+    const created = await service.createSession({ title: "composed" });
+    const sessionId = created.session.id;
+    const seenTypes: string[] = [];
+    service.subscribe(sessionId, (event) => {
+      seenTypes.push(event.type);
+    });
+    await service.sendMessage(sessionId, { content: "research the thing" });
+    expect(seenTypes).toContain("model.selection");
+    expect(seenTypes).toContain("worker.completed");
+    expect(seenTypes[seenTypes.length - 1]).toBe("assistant.completed");
+    const state = await service.getSessionState(sessionId);
+    expect(state.busy).toBe(false);
+    expect(state.activeWorkItemIds).toEqual([]);
+  });
+});

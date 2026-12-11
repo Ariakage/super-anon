@@ -3,5 +3,6 @@
  * for the Session API (`./http.ts`) and the `Bun.serve` binding with
  * single-instance state (`./serve.ts`).
  */
+export * from "./composition.ts";
 export * from "./http.ts";
 export * from "./serve.ts";

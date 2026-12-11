@@ -35,4 +35,12 @@ test("runtime barrel re-exports the implemented layers unambiguously", () => {
   expect(typeof runtime.createStdioTransport).toBe("function");
   expect(typeof runtime.registerMcpTools).toBe("function");
   expect(typeof runtime.createLoopbackMcpTransport).toBe("function");
+  // Model selector (V1-08)
+  expect(typeof runtime.rankModels).toBe("function");
+  expect(typeof runtime.createModelSelectorPicker).toBe("function");
+  expect(typeof runtime.createModelSelectorMcpServer).toBe("function");
+  // Workers (V1-11)
+  expect(typeof runtime.WorkerDispatcher).toBe("function");
+  expect(typeof runtime.createNativeWorkerRunner).toBe("function");
+  expect(typeof runtime.createDispatchTool).toBe("function");
 });

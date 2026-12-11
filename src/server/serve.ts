@@ -3,10 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProtocolEvent } from "../protocol/index.ts";
 import { SessionService } from "../runtime/router/session-service.ts";
-import type {
-  RouterRunResult,
-  SessionRunner,
-} from "../runtime/router/types.ts";
+import type { SessionRunner } from "../runtime/router/types.ts";
+import { createDefaultSessionRunner } from "./composition.ts";
 import {
   ServerAlreadyRunningError,
   createSessionRequestHandler,
@@ -51,19 +49,6 @@ Options:
 interface WebSocketData {
   sessionId: string;
 }
-
-/**
- * Placeholder runner used when no service/runner composition is injected.
- * The real model-access composition is a later integration step; until
- * then a send fails honestly instead of pretending to answer.
- */
-const defaultRunner: SessionRunner = async (): Promise<RouterRunResult> => ({
-  status: "failed",
-  text: "",
-  turns: 0,
-  toolCalls: 0,
-  error: "model access is not configured yet in this composition",
-});
 
 /** Generates a per-start token: 32 random bytes, hex-encoded. */
 export function generateToken(): string {
@@ -220,7 +205,9 @@ export async function startSessionServer(
 
   const service =
     options.service ??
-    new SessionService({ runner: options.runner ?? defaultRunner });
+    new SessionService({
+      runner: options.runner ?? (await createDefaultSessionRunner()),
+    });
 
   const stateFilePath = options.stateFilePath ?? defaultStateFilePath();
   if (typeof stateFilePath !== "string" || stateFilePath.length === 0) {
