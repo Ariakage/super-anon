@@ -43,6 +43,8 @@ test("runtime barrel re-exports the implemented layers unambiguously", () => {
   expect(typeof runtime.WorkerDispatcher).toBe("function");
   expect(typeof runtime.createNativeWorkerRunner).toBe("function");
   expect(typeof runtime.createDispatchTool).toBe("function");
+  // Watchdog (V2-04)
+  expect(typeof runtime.SessionWatchdog).toBe("function");
   // ACP workers (V1-06)
   expect(typeof runtime.createAcpWorkerRunner).toBe("function");
   // Memory store (V2-03)
