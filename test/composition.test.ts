@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createFakeModelClient,
+  openMemoryStore,
   SessionService,
   type ModelClient,
   type ModelEvent,
@@ -195,5 +196,50 @@ describe("createComposedSessionRunner", () => {
     const state = await service.getSessionState(sessionId);
     expect(state.busy).toBe(false);
     expect(state.activeWorkItemIds).toEqual([]);
+  });
+
+  test("memory recorded in one run is recalled into the next run's system prompt", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      const seenSystems: string[] = [];
+      const modelClient = createFakeModelClient((_endpoint, request) => {
+        const systemText = request.messages
+          .filter((message) => message.role === "system")
+          .map((message) => message.content)
+          .join("\n");
+        seenSystems.push(systemText);
+        const userText =
+          request.messages.find((message) => message.role === "user")?.content ?? "";
+        const reply = userText.includes("Aurora") ? "noted" : "answer";
+        return [
+          { type: "text_delta", text: reply },
+          { type: "done", finishReason: "stop" },
+        ] satisfies ModelEvent[];
+      });
+      const runner = createComposedSessionRunner({
+        modelClient,
+        providerConfig,
+        modelRegistry,
+        routerModelId: "router-model",
+        memoryStore: store,
+      });
+      const sink = { publish: () => {} };
+      const first = await runner({
+        sessionId: "s1",
+        userText: "my project is Aurora",
+        sink,
+      });
+      expect(first.status).toBe("completed");
+      const second = await runner({
+        sessionId: "s1",
+        userText: "what is my project",
+        sink,
+      });
+      expect(second.status).toBe("completed");
+      expect(seenSystems[1]).toContain("Aurora");
+      expect(seenSystems[1]).toContain("Recalled memory:");
+    } finally {
+      store.close();
+    }
   });
 });

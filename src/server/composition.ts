@@ -2,6 +2,8 @@ import {
   buildCandidates,
   createDispatchTool,
   createHttpModelClient,
+  createMemoryHooks,
+  defaultMemoryDbPath,
   createModelSelectorPicker,
   createNativeWorkerRunner,
   DEFAULT_WORKER_LIMITS,
@@ -10,12 +12,15 @@ import {
   loadModelRegistry,
   loadProviderConfig,
   MODEL_SELECTOR_TOOL,
+  openMemoryStore,
   rankModels,
   reachableModelIdsFromSources,
   RouterLoop,
   ToolRegistry,
   WorkerDispatcher,
   type MagpieConfig,
+  type MemoryHooks,
+  type MemoryStore,
   type ModelClient,
   type ModelEndpoint,
   type ModelRegistry,
@@ -26,6 +31,7 @@ import {
   type WorkerLimits,
   type WorkerRunner,
 } from "../runtime/index.ts";
+import { homedir } from "node:os";
 
 /**
  * Composition root for the resident service (integration wiring):
@@ -45,6 +51,10 @@ export interface CompositionDeps {
   routerEndpoint?: ModelEndpoint;
   /** Worker runner override (tests); defaults to the native runner. */
   nativeRunner?: WorkerRunner;
+  /** Memory hooks override; when neither hooks nor store are given, no memory is recorded/recalled. */
+  memoryHooks?: MemoryHooks;
+  /** Open memory store backing the default hooks (opened from disk in the default composition). */
+  memoryStore?: MemoryStore;
   /**
    * ACP runner when harness commands are configured by the embedder.
    * No launch-command configuration source exists yet (open question),
@@ -112,6 +122,11 @@ export function createComposedSessionRunner(
       modelRegistry,
     );
   const picker = createModelSelectorPicker({ candidates });
+  const memoryHooks =
+    deps.memoryHooks ??
+    (deps.memoryStore !== undefined
+      ? createMemoryHooks(deps.memoryStore)
+      : undefined);
 
   return async (input) => {
     const routerModelId = deps.routerModelId?.trim();
@@ -184,6 +199,7 @@ export function createComposedSessionRunner(
       model: routerModelId,
       toolRegistry,
       sink: input.sink,
+      ...(memoryHooks !== undefined ? { memoryHooks } : {}),
       ...(deps.now !== undefined ? { now: deps.now } : {}),
     });
     return loop.run(input);
@@ -203,10 +219,19 @@ export async function loadCompositionFromDisk(options?: {
     loadModelRegistry({ env, ...(home !== undefined ? { home } : {}) }),
   ]);
   const routerModelId = env["ANON_ROUTER_MODEL"];
+  let memoryStore: MemoryStore;
+  try {
+    memoryStore = openMemoryStore(defaultMemoryDbPath(env, home ?? homedir()));
+  } catch (error) {
+    throw new Error(
+      `failed to open memory store: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   return {
     providerConfig,
     magpieConfig,
     modelRegistry,
+    memoryStore,
     ...(routerModelId !== undefined ? { routerModelId } : {}),
   };
 }

@@ -7,6 +7,7 @@
  */
 export * from "./acp/index.ts";
 export * from "./magpie/index.ts";
+export * from "./memory/index.ts";
 export * from "./model-access/index.ts";
 export * from "./model-registry/index.ts";
 export * from "./model-selector/index.ts";
