@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import type { ProtocolEvent } from "../protocol/index.ts";
 import { SessionService } from "../runtime/router/session-service.ts";
 import type { SessionRunner } from "../runtime/router/types.ts";
+import { loadAnonSettings } from "../runtime/settings/store.ts";
+import { SessionWatchdog } from "../runtime/watchdog.ts";
 import {
   createDefaultComposition,
   type ModelAdminApi,
@@ -34,6 +36,12 @@ export interface ServeOptions {
   admin?: ModelAdminApi;
   /** WebUI assets override; `false` disables page serving; default loads+bundles src/web. */
   webUi?: WebUiAssets | false;
+  /** Watchdog (V2-04) override; `false` disables it; default resolves the settings file's `watchdog` section, if any. */
+  watchdog?: {
+    idleTimeoutMs?: number;
+    maxRunMs?: number;
+    intervalMs?: number;
+  } | false;
   stateFilePath?: string;
   logger?: (line: string) => void;
 }
@@ -311,6 +319,50 @@ export async function startSessionServer(
     throw new Error("anon serve failed to determine its listening port");
   }
 
+  // Watchdog (V2-04): resolved after a successful bind, as a startup-only
+  // snapshot (explicit option, else the settings file; a load failure
+  // disables it rather than failing startup). Started below only after
+  // the state file is written, so a failed startup leaves no timer.
+  let watchdog: SessionWatchdog | undefined;
+  const makeWatchdog = (settings: {
+    idleTimeoutMs?: number;
+    maxRunMs?: number;
+    intervalMs?: number;
+  }): SessionWatchdog =>
+    new SessionWatchdog({
+      ...settings,
+      listActiveRuns: (): ReturnType<SessionService["listActiveRuns"]> =>
+        service.listActiveRuns(),
+      cancelRun: (sessionId: string): ReturnType<SessionService["cancelSession"]> =>
+        service.cancelSession(sessionId),
+      recordDecision: (sessionId: string, summary: string): boolean =>
+        service.recordSystemDecision(sessionId, summary),
+      logger: safeLog,
+    });
+  try {
+    if (options.watchdog === false) {
+      watchdog = undefined;
+    } else if (options.watchdog !== undefined) {
+      watchdog = makeWatchdog(options.watchdog);
+    } else {
+      try {
+        const loaded = await loadAnonSettings();
+        if (loaded.watchdog !== undefined) {
+          watchdog = makeWatchdog(loaded.watchdog);
+        }
+      } catch {
+        watchdog = undefined;
+      }
+    }
+  } catch (error) {
+    try {
+      await server.stop(true);
+    } catch {
+      // Best-effort cleanup; the watchdog error is the reported failure.
+    }
+    throw error;
+  }
+
   try {
     await mkdir(dirname(stateFilePath), { recursive: true });
     const payload = {
@@ -334,6 +386,7 @@ export async function startSessionServer(
     throw error;
   }
 
+  watchdog?.start();
   safeLog(`anon serve listening on http://127.0.0.1:${actualPort}`);
 
   let stopped = false;
@@ -342,6 +395,7 @@ export async function startSessionServer(
       return;
     }
     stopped = true;
+    await watchdog?.stop();
     await removeStateFileIfOurs(stateFilePath, process.pid, actualPort);
     try {
       await server.stop(true);

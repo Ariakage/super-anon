@@ -31,7 +31,14 @@ const SETTING_KEYS: ReadonlySet<string> = new Set([
   "routerModel",
   "defaultEffort",
   "modelEfforts",
+  "watchdog",
 ]);
+
+const WATCHDOG_KEYS: readonly string[] = [
+  "idleTimeoutMs",
+  "maxRunMs",
+  "intervalMs",
+];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -62,6 +69,11 @@ export function parseAnonSettings(input: unknown): AnonSettings {
     routerModel?: string;
     defaultEffort?: ReasoningEffort;
     modelEfforts?: Record<string, ReasoningEffort>;
+    watchdog?: {
+      idleTimeoutMs?: number;
+      maxRunMs?: number;
+      intervalMs?: number;
+    };
   } = {};
 
   if ("routerModel" in input) {
@@ -100,6 +112,39 @@ export function parseAnonSettings(input: unknown): AnonSettings {
         efforts[modelId] = value;
       }
       settings.modelEfforts = efforts;
+    }
+  }
+  if ("watchdog" in input) {
+    const raw: unknown = input["watchdog"];
+    if (!isPlainObject(raw)) {
+      issues.push("watchdog must be a plain object");
+    } else {
+      const watchdog: {
+        idleTimeoutMs?: number;
+        maxRunMs?: number;
+        intervalMs?: number;
+      } = {};
+      for (const key of Object.keys(raw)) {
+        if (!WATCHDOG_KEYS.includes(key)) {
+          issues.push(`watchdog has unknown key "${key}"`);
+        }
+      }
+      for (const key of WATCHDOG_KEYS) {
+        if (!(key in raw)) {
+          continue;
+        }
+        const value: unknown = raw[key];
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+          issues.push(`watchdog.${key} must be a finite number > 0`);
+        } else if (key === "idleTimeoutMs") {
+          watchdog.idleTimeoutMs = value;
+        } else if (key === "maxRunMs") {
+          watchdog.maxRunMs = value;
+        } else {
+          watchdog.intervalMs = value;
+        }
+      }
+      settings.watchdog = watchdog;
     }
   }
 

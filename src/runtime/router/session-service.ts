@@ -54,6 +54,10 @@ interface StoredSession {
   controller: AbortController | null;
   /** Work item ids between their queued/started and terminal events, in insertion order. */
   activeWorkItemIds: Set<string>;
+  /** Epoch ms when the current run started; `undefined` while idle. */
+  runStartedAtMs: number | undefined;
+  /** Epoch ms of the most recent publish (or creation/run start). */
+  lastActivityMs: number;
 }
 
 type PublishPayload =
@@ -84,7 +88,8 @@ export class SessionService {
   async createSession(
     request?: CreateSessionRequest,
   ): Promise<CreateSessionResponse> {
-    const timestamp = this.#now().toISOString();
+    const createdAt = this.#now();
+    const timestamp = createdAt.toISOString();
     const session: Session = {
       id: this.#idFactory(),
       ...(request?.title !== undefined ? { title: request.title } : {}),
@@ -100,6 +105,8 @@ export class SessionService {
       busy: false,
       controller: null,
       activeWorkItemIds: new Set<string>(),
+      runStartedAtMs: undefined,
+      lastActivityMs: createdAt.getTime(),
     };
     this.#sessions.set(session.id, record);
     this.#publish(
@@ -142,6 +149,9 @@ export class SessionService {
 
     record.busy = true;
     record.controller = controller;
+    const runStartedAtMs = this.#now().getTime();
+    record.runStartedAtMs = runStartedAtMs;
+    record.lastActivityMs = runStartedAtMs;
     try {
       await this.#runner({
         sessionId,
@@ -160,6 +170,7 @@ export class SessionService {
     } finally {
       record.busy = false;
       record.controller = null;
+      record.runStartedAtMs = undefined;
       callerSignal?.removeEventListener("abort", onCallerAbort);
     }
   }
@@ -180,6 +191,47 @@ export class SessionService {
       busy: record.busy,
       activeWorkItemIds: [...record.activeWorkItemIds],
     };
+  }
+
+  /**
+   * Snapshot of busy sessions in creation order, for the watchdog
+   * (V2-04). Idle sessions are omitted.
+   */
+  listActiveRuns(): readonly {
+    sessionId: string;
+    startedAtMs: number;
+    lastActivityMs: number;
+  }[] {
+    const runs: { sessionId: string; startedAtMs: number; lastActivityMs: number }[] =
+      [];
+    for (const record of this.#sessions.values()) {
+      if (!record.busy || record.runStartedAtMs === undefined) {
+        continue;
+      }
+      runs.push({
+        sessionId: record.session.id,
+        startedAtMs: record.runStartedAtMs,
+        lastActivityMs: record.lastActivityMs,
+      });
+    }
+    return runs;
+  }
+
+  /**
+   * Publish a system `router.decision` through the same path as runner
+   * events. Returns `false` for an unknown session instead of throwing,
+   * so unattended callers (the watchdog) can fire and forget.
+   */
+  recordSystemDecision(sessionId: string, summary: string): boolean {
+    const record = this.#sessions.get(sessionId);
+    if (record === undefined) {
+      return false;
+    }
+    this.#publish(record, {
+      type: "router.decision",
+      decision: { summary, subtasks: [] },
+    });
+    return true;
   }
 
   subscribe(
@@ -211,8 +263,16 @@ export class SessionService {
     return record;
   }
 
+  /**
+   * The single internal publish path: session creation, the per-run
+   * sink, and `recordSystemDecision` all funnel through here, so every
+   * event gets the envelope/sequencing, updates activity tracking for
+   * the watchdog, and notifies subscribers the same way.
+   */
   #publish(record: StoredSession, payload: PublishPayload): void {
-    const timestamp = this.#now().toISOString();
+    const publishedAt = this.#now();
+    const timestamp = publishedAt.toISOString();
+    record.lastActivityMs = publishedAt.getTime();
     const envelope = {
       eventId: this.#idFactory(),
       sessionId: record.session.id,

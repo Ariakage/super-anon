@@ -56,4 +56,9 @@ export interface AnonSettings {
   defaultEffort?: ReasoningEffort;
   /** Per-model reasoning-effort overrides, keyed by model id. */
   modelEfforts?: Readonly<Record<string, ReasoningEffort>>;
+  watchdog?: {
+    idleTimeoutMs?: number;
+    maxRunMs?: number;
+    intervalMs?: number;
+  };
 }

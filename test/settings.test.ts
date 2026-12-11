@@ -44,6 +44,58 @@ describe("parseAnonSettings", () => {
     expect(issues).toContain("defaultEffort");
     expect(issues).toContain("unknown key");
   });
+
+  test("accepts a valid watchdog section (full, partial, and empty)", () => {
+    expect(
+      parseAnonSettings({
+        watchdog: { idleTimeoutMs: 600_000, maxRunMs: 7_200_000, intervalMs: 30_000 },
+      }),
+    ).toEqual({
+      watchdog: { idleTimeoutMs: 600_000, maxRunMs: 7_200_000, intervalMs: 30_000 },
+    });
+    expect(parseAnonSettings({ watchdog: { idleTimeoutMs: 1000 } })).toEqual({
+      watchdog: { idleTimeoutMs: 1000 },
+    });
+    expect(parseAnonSettings({ watchdog: {} })).toEqual({ watchdog: {} });
+  });
+
+  test("rejects watchdog unknown keys and non-positive/non-finite values", () => {
+    const issuesOf = (input: unknown): string => {
+      try {
+        parseAnonSettings(input);
+      } catch (error) {
+        expect(error).toBeInstanceOf(AnonSettingsError);
+        return error instanceof AnonSettingsError ? error.issues.join("\n") : "";
+      }
+      throw new Error("expected parseAnonSettings to throw");
+    };
+
+    expect(issuesOf({ watchdog: { bogus: 1 } })).toContain(
+      'watchdog has unknown key "bogus"',
+    );
+    expect(issuesOf({ watchdog: { idleTimeoutMs: 0 } })).toContain(
+      "watchdog.idleTimeoutMs",
+    );
+    expect(issuesOf({ watchdog: { maxRunMs: -5 } })).toContain(
+      "watchdog.maxRunMs",
+    );
+    expect(issuesOf({ watchdog: { intervalMs: Number.NaN } })).toContain(
+      "watchdog.intervalMs",
+    );
+    expect(issuesOf({ watchdog: { idleTimeoutMs: Number.POSITIVE_INFINITY } })).toContain(
+      "watchdog.idleTimeoutMs",
+    );
+    expect(issuesOf({ watchdog: "soon" })).toContain(
+      "watchdog must be a plain object",
+    );
+    // Issues are collected, not fail-fast:
+    const all = issuesOf({
+      watchdog: { idleTimeoutMs: 0, maxRunMs: -1, bogus: true },
+    });
+    expect(all).toContain("watchdog.idleTimeoutMs");
+    expect(all).toContain("watchdog.maxRunMs");
+    expect(all).toContain('watchdog has unknown key "bogus"');
+  });
 });
 
 describe("settings load/save", () => {
