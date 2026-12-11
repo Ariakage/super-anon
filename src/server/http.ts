@@ -8,6 +8,7 @@ import {
   SessionNotFoundError,
 } from "../runtime/router/session-service.ts";
 import type { SessionService } from "../runtime/router/session-service.ts";
+import type { MemoryScope } from "../runtime/router/memory-hooks.ts";
 
 /**
  * HTTP/WebSocket transport for the resident local service (0012).
@@ -713,10 +714,12 @@ const MEMORY_SCOPE_KINDS: ReadonlySet<string> = new Set([
   "shared",
 ]);
 
+function isMemoryScopeKind(value: string): value is MemoryScope["kind"] {
+  return MEMORY_SCOPE_KINDS.has(value);
+}
+
 /** Validate an optional wire memory scope; undefined when absent. */
-function parseMemoryScope(
-  value: unknown,
-): import("../protocol/index.ts").MemoryScopeRef | undefined {
+function parseMemoryScope(value: unknown): MemoryScope | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -727,7 +730,7 @@ function parseMemoryScope(
   const id: unknown = value["id"];
   if (
     typeof kind !== "string" ||
-    !MEMORY_SCOPE_KINDS.has(kind) ||
+    !isMemoryScopeKind(kind) ||
     typeof id !== "string" ||
     id.trim() === ""
   ) {
