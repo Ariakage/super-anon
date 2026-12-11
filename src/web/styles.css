@@ -90,12 +90,49 @@ body {
   animation: aurora-drift 26s ease-in-out infinite alternate;
 }
 
+/* Routing diagram connector: a dashed glass track; when a run is live
+   a bright pulse travels along it. */
+.flow-line {
+  position: relative;
+  width: 56px;
+  height: 2px;
+  margin-top: 28px;
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.35) 0 6px,
+    transparent 6px 12px
+  );
+  overflow: hidden;
+}
+
+.flow-line-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.9), transparent);
+  background-size: 200% 100%;
+  animation: flow-pulse 1.1s linear infinite;
+}
+
+@keyframes flow-pulse {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aurora-blob {
     animation: none;
   }
   .glass-chip {
     transition: none;
+  }
+  .flow-line-active::after {
+    animation: none;
   }
 }
 

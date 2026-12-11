@@ -136,9 +136,14 @@ describe("WebUiState", () => {
       "# [model] coding -> m-1 (top score)",
       "# [router] Calling tools: dispatch_workers",
     ]);
+    // Routing diagram feed: ranking/pick/reasons retained, reset on select.
+    expect(state.selections).toHaveLength(1);
+    expect(state.selections[0]?.pick).toBe("m-1");
+    expect(state.selections[0]?.ranking[0]?.modelId).toBe("m-1");
     state.selectSession("s-2");
     expect(state.transcriptLines()).toEqual([]);
     expect(state.workerLines(0)).toEqual([]);
+    expect(state.selections).toEqual([]);
   });
 
   test("formatElapsed clamps and formats one decimal", () => {

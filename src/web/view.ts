@@ -1,4 +1,8 @@
-import type { ProtocolEvent, Session } from "../protocol/index.ts";
+import type {
+  ModelRankingEntry,
+  ProtocolEvent,
+  Session,
+} from "../protocol/index.ts";
 
 /**
  * DOM-free view model for the WebUI (V1-18): session list, transcript,
@@ -9,6 +13,18 @@ export interface TranscriptLine {
   kind: "user" | "assistant" | "system";
   text: string;
 }
+
+/** One model-picker decision, kept for the routing diagram. */
+export interface SelectionView {
+  taskType: string;
+  workItemId?: string;
+  pick?: string;
+  ranking: readonly ModelRankingEntry[];
+  reasons: readonly string[];
+  atMs: number;
+}
+
+const MAX_SELECTIONS = 24;
 
 export interface WorkerView {
   workItemId: string;
@@ -35,6 +51,8 @@ export class WebUiState {
   transcript: TranscriptLine[] = [];
   workers: Map<string, WorkerView> = new Map();
   workerOutputs: Map<string, string> = new Map();
+  /** Recent model selections, oldest first (routing diagram). */
+  selections: SelectionView[] = [];
   busy = false;
   status = "connecting";
 
@@ -47,6 +65,7 @@ export class WebUiState {
     this.transcript = [];
     this.workers.clear();
     this.workerOutputs.clear();
+    this.selections = [];
     this.busy = false;
   }
 
@@ -95,6 +114,19 @@ export class WebUiState {
         this.addSystemLine(
           `[model] ${event.selection.taskType} -> ${event.selection.pick ?? "-"} (${reasons})`,
         );
+        this.selections.push({
+          taskType: event.selection.taskType,
+          ...(event.selection.workItemId !== undefined
+            ? { workItemId: event.selection.workItemId }
+            : {}),
+          ...(event.selection.pick !== undefined ? { pick: event.selection.pick } : {}),
+          ranking: event.selection.ranking,
+          reasons: event.selection.reasons,
+          atMs: timestampMs(event.timestamp),
+        });
+        if (this.selections.length > MAX_SELECTIONS) {
+          this.selections.splice(0, this.selections.length - MAX_SELECTIONS);
+        }
         break;
       }
       case "worker.queued": {
