@@ -34,8 +34,10 @@ function parseCommand(envName: string, fallback: readonly string[]): string[] {
 
 const codexCommand = parseCommand("ANON_ACP_CODEX_COMMAND", ["codex-acp"]);
 const geminiCommand = parseCommand("ANON_ACP_GEMINI_COMMAND", ["gemini", "--acp"]);
+const agyCommand = parseCommand("ANON_ACP_AGY_COMMAND", ["agy", "acp"]);
 const codexBinary = codexCommand[0];
 const geminiBinary = geminiCommand[0];
+const agyBinary = agyCommand[0];
 
 function acceptanceItem(): WorkerWorkItem {
   return {
@@ -79,6 +81,22 @@ describe.skipIf(!runAcceptance || geminiBinary === undefined || Bun.which(gemini
       "gemini --acp answers a prompt",
       async () => {
         await runProbe(createAcpWorkerRunner({ command: geminiCommand }));
+      },
+      120_000,
+    );
+  },
+);
+
+// Antigravity CLI (`agy acp`): Google deprecated Gemini Code Assist OAuth
+// for individuals in favor of the Antigravity suite; `agy acp` is the
+// replacement ACP harness on such machines (verified 2026-12-11).
+describe.skipIf(!runAcceptance || agyBinary === undefined || Bun.which(agyBinary) === null)(
+  "antigravity-cli acceptance",
+  () => {
+    test(
+      "agy acp answers a prompt",
+      async () => {
+        await runProbe(createAcpWorkerRunner({ command: agyCommand }));
       },
       120_000,
     );
