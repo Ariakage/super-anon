@@ -23,6 +23,7 @@ export const TUI_COMMANDS: readonly TuiCommandMeta[] = [
   { name: "/tag", description: "Add a tag to a model: /tag <modelId> <tag>" },
   { name: "/score", description: "Set a benchmark score: /score <modelId> <benchmark> <value>" },
   { name: "/settings", description: "Open model settings (popup)" },
+  { name: "/memory", description: "List long-term memories" },
   { name: "/quit", description: "Quit the TUI" },
 ];
 

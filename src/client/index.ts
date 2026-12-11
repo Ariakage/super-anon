@@ -31,6 +31,9 @@ import type {
  * - `GET    /admin/models`                                         -> `{ models, reachableModelIds, path }`
  * - `PUT    /admin/models/:id`              body ModelEntry        -> ModelEntry
  * - `DELETE /admin/models/:id`                                     -> `{ deleted }`
+ * - `GET    /admin/memory[?scopeKind=&scopeId=]`                    -> `{ memories }`
+ * - `DELETE /admin/memory/:id`                                     -> `{ deleted }`
+ * - `GET    /admin/memory.md[?scopeKind=&scopeId=]`                 -> Markdown text
  * - `WS     /sessions/:id/events?token=<token>` (token URL-encoded) streams
  *   ProtocolEvent JSON messages; the base URL scheme maps http->ws,
  *   https->wss (ws/wss bases are kept as-is).
@@ -93,6 +96,20 @@ export interface MinimalWebSocket {
     listener: (event: MinimalWebSocketCloseEvent) => void,
   ): void;
   close(): void;
+}
+
+/** One long-term memory record as returned by the admin memory routes. */
+export interface MemoryRecordWire {
+  id: string;
+  scopeKind: string;
+  scopeId: string;
+  sessionId?: string;
+  role: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  lastAccessedAt?: string;
+  accessCount: number;
 }
 
 export interface SessionClientOptions {
@@ -308,6 +325,29 @@ export class SessionClient {
     });
   }
 
+  /** List long-term memories, optionally filtered to one scope. */
+  async listMemory(
+    scope?: { kind: string; id: string },
+  ): Promise<{ memories: readonly MemoryRecordWire[] }> {
+    return this.#request(`/admin/memory${memoryScopeQuery(scope)}`, {
+      method: "GET",
+    });
+  }
+
+  /** Remove one long-term memory by id. */
+  async deleteMemory(id: string): Promise<{ deleted: boolean }> {
+    return this.#request(`/admin/memory/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  /** Export long-term memories as Markdown, optionally for one scope. */
+  async exportMemoryMarkdown(scope?: { kind: string; id: string }): Promise<string> {
+    return this.#requestText(`/admin/memory.md${memoryScopeQuery(scope)}`, {
+      method: "GET",
+    });
+  }
+
   /**
    * Opens the events WebSocket for a session. Valid `ProtocolEvent`
    * messages go to `onEvent`; invalid JSON, schema-invalid events, and
@@ -489,6 +529,70 @@ export class SessionClient {
     return this.#parseResponse<T>(response);
   }
 
+  async #requestText(
+    path: string,
+    init: { method: string; signal?: AbortSignal },
+  ): Promise<string> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.#token}`,
+    };
+    const fetchInit: RequestInit = {
+      method: init.method,
+      headers,
+      ...(init.signal !== undefined ? { signal: init.signal } : {}),
+    };
+    let response: Response;
+    try {
+      response = await this.#fetchFn(`${this.#baseUrl}${path}`, fetchInit);
+    } catch (error) {
+      throw new SessionClientError(toMessage(error), { cause: error });
+    }
+    const status: unknown = response.status;
+    const ok =
+      typeof status === "number"
+        ? status >= 200 && status < 300
+        : response.ok === true;
+    if (!ok) {
+      const text = await readBodyTextBestEffort(response);
+      const protocolError = parseProtocolError(text);
+      if (protocolError !== undefined) {
+        throw new SessionClientError(protocolError.error.message, {
+          ...(typeof status === "number" ? { status } : {}),
+          code: protocolError.error.code,
+        });
+      }
+      const excerpt = text.slice(0, HTTP_ERROR_EXCERPT_CHARS);
+      throw new SessionClientError(
+        typeof status === "number"
+          ? excerpt.length > 0
+            ? `HTTP ${status}: ${excerpt}`
+            : `HTTP ${status}`
+          : excerpt.length > 0
+            ? excerpt
+            : "HTTP request failed",
+        typeof status === "number" ? { status } : undefined,
+      );
+    }
+    try {
+      if (typeof response.text === "function") {
+        return await response.text();
+      }
+      const parsed: unknown = await response.json();
+      if (typeof parsed === "string") {
+        return parsed;
+      }
+      return JSON.stringify(parsed) ?? "";
+    } catch (error) {
+      throw new SessionClientError(
+        `failed to read response text: ${toMessage(error)}`,
+        {
+          ...(typeof status === "number" ? { status } : {}),
+          cause: error,
+        },
+      );
+    }
+  }
+
   async #parseResponse<T>(response: Response): Promise<T> {
     const status: unknown = response.status;
     const ok =
@@ -540,6 +644,13 @@ export class SessionClient {
     }
     return parsed as unknown as T;
   }
+}
+
+function memoryScopeQuery(scope?: { kind: string; id: string }): string {
+  if (scope === undefined) {
+    return "";
+  }
+  return `?scopeKind=${encodeURIComponent(scope.kind)}&scopeId=${encodeURIComponent(scope.id)}`;
 }
 
 function encodeSessionId(sessionId: string): string {

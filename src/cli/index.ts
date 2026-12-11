@@ -1,4 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import type {
+  MemoryRecordWire,
   SessionEventSubscription,
   SubscribeEventsOptions,
 } from "../client/index.ts";
@@ -26,6 +28,9 @@ Commands:
   sessions             List sessions
   status <sessionId>   Show session state
   cancel <sessionId>   Cancel the active run in a session
+  memory list [--scope kind:id]   List long-term memories
+  memory export [file] [--scope kind:id]   Export long-term memories as Markdown
+  memory delete <id>   Delete a long-term memory
   serve                Start the resident local service (handled by the entry point)
 `;
 
@@ -51,6 +56,11 @@ export interface CliSessionClient {
     onEvent: (event: ProtocolEvent) => void,
     options?: SubscribeEventsOptions,
   ): SessionEventSubscription;
+  listMemory(
+    scope?: { kind: string; id: string },
+  ): Promise<{ memories: readonly MemoryRecordWire[] }>;
+  deleteMemory(id: string): Promise<{ deleted: boolean }>;
+  exportMemoryMarkdown(scope?: { kind: string; id: string }): Promise<string>;
 }
 
 /** Injectable dependencies for {@link runCli}; all default to real behavior. */
@@ -95,6 +105,51 @@ function workerLine(
   elapsedMs: number,
 ): string {
   return `[worker ${workItemId.slice(0, 8)}] ${state} model=${model} elapsed=${formatElapsed(elapsedMs)}\n`;
+}
+
+function truncateMemoryContent(content: string, maxChars: number): string {
+  return content.length > maxChars ? content.slice(0, maxChars) : content;
+}
+
+interface ParsedMemoryArgs {
+  scope?: { kind: string; id: string };
+  positional: string[];
+}
+
+function parseMemoryScope(value: string): { kind: string; id: string } {
+  const separator = value.indexOf(":");
+  if (separator <= 0 || separator >= value.length - 1) {
+    throw new Error(`invalid --scope "${value}": expected <kind:id>\n${USAGE}`);
+  }
+  return { kind: value.slice(0, separator), id: value.slice(separator + 1) };
+}
+
+function parseMemoryArgs(
+  args: readonly string[],
+  commandLabel: string,
+): ParsedMemoryArgs {
+  let scope: { kind: string; id: string } | undefined;
+  const positional: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (arg === "--scope") {
+      const value = args[index + 1];
+      if (value === undefined) {
+        throw new Error(
+          `anon ${commandLabel} --scope requires a <kind:id> value\n${USAGE}`,
+        );
+      }
+      index += 1;
+      scope = parseMemoryScope(value);
+    } else if (arg.startsWith("--scope=")) {
+      scope = parseMemoryScope(arg.slice("--scope=".length));
+    } else if (arg.startsWith("-")) {
+      throw new Error(`unknown flag "${arg}"\n${USAGE}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+  return scope !== undefined ? { scope, positional } : { positional };
 }
 
 async function resolveClient(deps: CliDeps): Promise<CliSessionClient> {
@@ -354,6 +409,65 @@ export async function runCli(
       const response = await client.cancelSession(sessionId);
       stdout(response.cancelled ? "cancelled\n" : "not running\n");
       return 0;
+    }
+    case "memory": {
+      const subcommand = rest[0];
+      if (subcommand === "list") {
+        const parsed = parseMemoryArgs(rest.slice(1), "memory list");
+        if (parsed.positional.length > 0) {
+          throw new Error(`anon memory list takes no arguments\n${USAGE}`);
+        }
+        const client = await resolveClient(deps);
+        const response = await client.listMemory(parsed.scope);
+        if (response.memories.length === 0) {
+          stdout("no memories\n");
+        } else {
+          for (const memory of response.memories) {
+            stdout(
+              `${memory.id.slice(0, 8)} [${memory.scopeKind}:${memory.scopeId}] ${memory.createdAt.slice(0, 10)} (${memory.role}) ${truncateMemoryContent(memory.content, 80)}\n`,
+            );
+          }
+        }
+        return 0;
+      }
+      if (subcommand === "export") {
+        const parsed = parseMemoryArgs(rest.slice(1), "memory export");
+        if (parsed.positional.length > 1) {
+          throw new Error(`anon memory export takes at most one file\n${USAGE}`);
+        }
+        const client = await resolveClient(deps);
+        const markdown = await client.exportMemoryMarkdown(parsed.scope);
+        const file = parsed.positional[0];
+        if (file === undefined) {
+          stdout(markdown);
+        } else {
+          await writeFile(file, markdown, "utf8");
+          const bytes = new TextEncoder().encode(markdown).length;
+          stdout(`wrote ${file} (${bytes} bytes)\n`);
+        }
+        return 0;
+      }
+      if (subcommand === "delete") {
+        const id = rest[1];
+        if (id === undefined || id.trim().length === 0) {
+          throw new Error("anon memory delete requires an id");
+        }
+        if (id.startsWith("-")) {
+          throw new Error(`unknown flag "${id}"\n${USAGE}`);
+        }
+        if (rest.length > 2) {
+          throw new Error(`anon memory delete takes one id\n${USAGE}`);
+        }
+        const client = await resolveClient(deps);
+        const response = await client.deleteMemory(id);
+        stdout(response.deleted ? "deleted\n" : "not found\n");
+        return 0;
+      }
+      throw new Error(
+        subcommand === undefined
+          ? `anon memory requires a subcommand (list, export, or delete)\n${USAGE}`
+          : `unknown memory subcommand "${subcommand}"\n${USAGE}`,
+      );
     }
     case "serve": {
       // The entry point (src/main.ts) hands `serve` to src/server/; the CLI

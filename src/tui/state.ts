@@ -10,6 +10,7 @@ import type {
   WorkerRef,
 } from "../protocol/index.ts";
 import { REASONING_EFFORTS } from "../protocol/index.ts";
+import type { MemoryRecordWire } from "../client/index.ts";
 import { TUI_COMMANDS } from "./commands.ts";
 
 /** Options accepted by {@link TuiSessionClient.subscribeEvents}. */
@@ -37,6 +38,9 @@ export interface TuiSessionClient {
   }>;
   upsertModel(entry: ModelEntry): Promise<ModelEntry>;
   deleteModel(id: string): Promise<{ deleted: boolean }>;
+  listMemory(
+    scope?: { kind: string; id: string },
+  ): Promise<{ memories: readonly MemoryRecordWire[] }>;
   sendMessage(
     sessionId: string,
     request: SendMessageRequest,
@@ -437,6 +441,21 @@ export class TuiApp {
             kind: "system",
             text: `Set ${benchmark} score of ${modelId} to ${value}.`,
           });
+          break;
+        }
+        case "memory": {
+          const response = await this.#deps.client.listMemory();
+          const lines =
+            response.memories.length === 0
+              ? "(no memories)"
+              : response.memories
+                  .slice(0, 20)
+                  .map(
+                    (m) =>
+                      `- ${m.id.slice(0, 8)} [${m.scopeKind}:${m.scopeId}] ${m.content.length > 120 ? m.content.slice(0, 120) : m.content}`,
+                  )
+                  .join("\n");
+          this.transcript.push({ kind: "system", text: lines });
           break;
         }
         case "quit": {

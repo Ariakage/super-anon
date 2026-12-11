@@ -29,6 +29,8 @@ import {
   type AnonSettings,
   type MagpieConfig,
   type MemoryHooks,
+  type MemoryRecord,
+  type MemoryScope,
   type MemoryStore,
   type ModelClient,
   type ModelEndpoint,
@@ -311,6 +313,9 @@ export interface ModelAdminApi {
   }>;
   upsertModel(entry: unknown): Promise<ModelEntry>;
   deleteModel(id: string): Promise<boolean>;
+  listMemory(scope?: MemoryScope): Promise<readonly MemoryRecord[]>;
+  deleteMemory(id: string): Promise<boolean>;
+  exportMemoryMarkdown(scope?: MemoryScope): Promise<string>;
 }
 
 export function createModelAdmin(deps: CompositionDeps & {
@@ -319,6 +324,12 @@ export function createModelAdmin(deps: CompositionDeps & {
 }): ModelAdminApi {
   const providerConfig = deps.providerConfig ?? { endpoints: [] };
   const magpieConfig = deps.magpieConfig ?? null;
+  const requireMemoryStore = (): MemoryStore => {
+    if (deps.memoryStore === undefined) {
+      throw new Error("memory store is not configured");
+    }
+    return deps.memoryStore;
+  };
   return {
     async getSettings() {
       return {
@@ -361,6 +372,15 @@ export function createModelAdmin(deps: CompositionDeps & {
       }
       await saveModelRegistry(deps.registryPath, { models });
       return true;
+    },
+    async listMemory(scope?: MemoryScope) {
+      return requireMemoryStore().list(scope);
+    },
+    async deleteMemory(id: string) {
+      return requireMemoryStore().delete(id);
+    },
+    async exportMemoryMarkdown(scope?: MemoryScope) {
+      return requireMemoryStore().exportMarkdown(scope);
     },
   };
 }

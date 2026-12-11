@@ -8,6 +8,7 @@ import type {
 import { AnonTuiApp, TuiApp, formatElapsed, runTui } from "../src/tui/index.tsx";
 import type { TuiSessionClient } from "../src/tui/index.tsx";
 import type { DiscoveredServer } from "../src/client/discovery.ts";
+import type { MemoryRecordWire } from "../src/client/index.ts";
 
 const SESSION_ID = "session-123456789";
 let sequence = 0;
@@ -33,6 +34,23 @@ class FakeClient implements TuiSessionClient {
   ];
   savedSettings: Record<string, unknown>[] = [];
   upserted: { id: string; tags?: string[]; effort?: string; benchmarks?: Record<string, number> }[] = [];
+  memories: MemoryRecordWire[] = [
+    {
+      id: "abcdef1234567890",
+      scopeKind: "local",
+      scopeId: "local",
+      sessionId: SESSION_ID,
+      role: "user",
+      content: "prefers jasmine tea",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      accessCount: 0,
+    },
+  ];
+
+  async listMemory() {
+    return { memories: this.memories };
+  }
 
   async getSettings() {
     return { settings: this.settings as never, path: "/fake/settings.json" };
@@ -248,6 +266,25 @@ describe("TuiApp commands", () => {
     expect(app.transcript).toEqual([]);
 
     expect(await app.executeCommand("quit", "")).toBe("quit");
+  });
+
+  test("/memory lists memories as system lines and handles the empty case", async () => {
+    const client = new FakeClient();
+    const app = new TuiApp({ client });
+    await app.init();
+
+    expect(await app.executeCommand("memory", "")).toBe("handled");
+    expect(app.transcript.at(-1)).toEqual({
+      kind: "system",
+      text: "- abcdef12 [local:local] prefers jasmine tea",
+    });
+
+    client.memories = [];
+    expect(await app.executeCommand("memory", "")).toBe("handled");
+    expect(app.transcript.at(-1)).toEqual({
+      kind: "system",
+      text: "(no memories)",
+    });
   });
 
   test("/new rotates the session and resets the transcript", async () => {

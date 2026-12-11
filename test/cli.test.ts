@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { USAGE, runCli } from "../src/cli/index.ts";
+import type { MemoryRecordWire } from "../src/client/index.ts";
 import type { CliDeps, CliSessionClient } from "../src/cli/index.ts";
 import { ensureServer } from "../src/cli/service.ts";
 import type { DiscoveredServer } from "../src/client/discovery.ts";
@@ -56,6 +60,9 @@ interface FakeState {
   handler: ((event: ProtocolEvent) => void) | undefined;
   sent: Array<{ sessionId: string; content: string; hasSignal: boolean }>;
   unsubscribed: number;
+  listMemoryScopes: Array<{ kind: string; id: string } | undefined>;
+  exportMemoryScopes: Array<{ kind: string; id: string } | undefined>;
+  deletedMemoryIds: string[];
 }
 
 interface FakeOptions {
@@ -64,6 +71,9 @@ interface FakeOptions {
   createdSession?: Session;
   sessionState?: GetSessionStateResponse;
   cancelled?: boolean;
+  memories?: MemoryRecordWire[];
+  memoryMarkdown?: string;
+  memoryDeleted?: boolean;
 }
 
 function makeFakeClient(options: FakeOptions = {}): {
@@ -76,6 +86,9 @@ function makeFakeClient(options: FakeOptions = {}): {
     handler: undefined,
     sent: [],
     unsubscribed: 0,
+    listMemoryScopes: [],
+    exportMemoryScopes: [],
+    deletedMemoryIds: [],
   };
 
   const client: CliSessionClient = {
@@ -126,6 +139,21 @@ function makeFakeClient(options: FakeOptions = {}): {
           state.unsubscribed += 1;
         },
       };
+    },
+    async listMemory(scope) {
+      state.calls.push("listMemory");
+      state.listMemoryScopes.push(scope);
+      return { memories: options.memories ?? [] };
+    },
+    async deleteMemory(id) {
+      state.calls.push("deleteMemory");
+      state.deletedMemoryIds.push(id);
+      return { deleted: options.memoryDeleted ?? true };
+    },
+    async exportMemoryMarkdown(scope) {
+      state.calls.push("exportMemoryMarkdown");
+      state.exportMemoryScopes.push(scope);
+      return options.memoryMarkdown ?? "# Long-term memory\n";
     },
   };
 
@@ -464,6 +492,128 @@ describe("runCli sessions, status, and cancel", () => {
     await expect(runCli(["sessions"], deps)).resolves.toBe(0);
     expect(seenServer).toBe(SERVER);
     expect(out.join("")).toBe("no sessions\n");
+  });
+});
+
+describe("runCli memory commands", () => {
+  const memories: MemoryRecordWire[] = [
+    {
+      id: "abcdef1234567890",
+      scopeKind: "local",
+      scopeId: "local",
+      sessionId: "sess-1",
+      role: "user",
+      content: "prefers jasmine tea",
+      createdAt: T0,
+      updatedAt: T0,
+      accessCount: 0,
+    },
+    {
+      id: "12345678-aaaa-bbbb",
+      scopeKind: "user",
+      scopeId: "alice",
+      role: "assistant",
+      content: "alice likes the bakery on the corner",
+      createdAt: T_PLUS_500MS,
+      updatedAt: T_PLUS_500MS,
+      accessCount: 2,
+    },
+  ];
+
+  test("memory list prints one formatted line per memory", async () => {
+    const { client, state } = makeFakeClient({ memories });
+    const { deps, out } = makeDeps(client);
+
+    await expect(runCli(["memory", "list"], deps)).resolves.toBe(0);
+    expect(out.join("")).toBe(
+      "abcdef12 [local:local] 2026-12-11 (user) prefers jasmine tea\n" +
+        "12345678 [user:alice] 2026-12-11 (assistant) alice likes the bakery on the corner\n",
+    );
+    expect(state.listMemoryScopes).toEqual([undefined]);
+  });
+
+  test("memory list with none prints a placeholder line", async () => {
+    const { client } = makeFakeClient({ memories: [] });
+    const { deps, out } = makeDeps(client);
+
+    await expect(runCli(["memory", "list"], deps)).resolves.toBe(0);
+    expect(out.join("")).toBe("no memories\n");
+  });
+
+  test("memory list forwards a parsed --scope", async () => {
+    const { client, state } = makeFakeClient({ memories });
+    const { deps } = makeDeps(client);
+
+    await expect(
+      runCli(["memory", "list", "--scope", "user:alice"], deps),
+    ).resolves.toBe(0);
+    expect(state.listMemoryScopes).toEqual([{ kind: "user", id: "alice" }]);
+  });
+
+  test("memory export prints markdown to stdout without a file argument", async () => {
+    const markdown = "# Long-term memory\n\n- hi\n";
+    const { client, state } = makeFakeClient({ memoryMarkdown: markdown });
+    const { deps, out } = makeDeps(client);
+
+    await expect(runCli(["memory", "export"], deps)).resolves.toBe(0);
+    expect(out.join("")).toBe(markdown);
+    expect(state.exportMemoryScopes).toEqual([undefined]);
+  });
+
+  test("memory export writes the file and forwards --scope anywhere", async () => {
+    const markdown = "# Long-term memory\n\n- scoped\n";
+    const { client, state } = makeFakeClient({ memoryMarkdown: markdown });
+    const { deps, out } = makeDeps(client);
+    const dir = mkdtempSync(join(tmpdir(), "anon-memory-"));
+    const file = join(dir, "out.md");
+    try {
+      await expect(
+        runCli(["memory", "export", "--scope", "local:local", file], deps),
+      ).resolves.toBe(0);
+      expect(readFileSync(file, "utf8")).toBe(markdown);
+      expect(out.join("")).toBe(
+        `wrote ${file} (${new TextEncoder().encode(markdown).length} bytes)\n`,
+      );
+      expect(state.exportMemoryScopes).toEqual([
+        { kind: "local", id: "local" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("memory delete prints deleted and not found", async () => {
+    const found = makeFakeClient({ memoryDeleted: true });
+    const foundDeps = makeDeps(found.client);
+    await expect(
+      runCli(["memory", "delete", "abc-123"], foundDeps.deps),
+    ).resolves.toBe(0);
+    expect(foundDeps.out.join("")).toBe("deleted\n");
+    expect(found.state.deletedMemoryIds).toEqual(["abc-123"]);
+
+    const missing = makeFakeClient({ memoryDeleted: false });
+    const missingDeps = makeDeps(missing.client);
+    await expect(
+      runCli(["memory", "delete", "abc-123"], missingDeps.deps),
+    ).resolves.toBe(0);
+    expect(missingDeps.out.join("")).toBe("not found\n");
+    expect(missing.state.deletedMemoryIds).toEqual(["abc-123"]);
+  });
+
+  test("invalid scope form and unknown flags reject with usage before ensuring the server", async () => {
+    const { client } = makeFakeClient();
+    const { deps, order } = makeDeps(client);
+
+    await expect(
+      runCli(["memory", "list", "--scope", "bogus"], deps),
+    ).rejects.toThrow(/invalid --scope "bogus": expected <kind:id>/);
+    await expect(
+      runCli(["memory", "export", "--nope"], deps),
+    ).rejects.toThrow(/unknown flag "--nope"/);
+    await expect(runCli(["memory", "delete"], deps)).rejects.toThrow(
+      "anon memory delete requires an id",
+    );
+    expect(order).toEqual([]);
   });
 });
 
