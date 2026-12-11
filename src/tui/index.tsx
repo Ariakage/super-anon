@@ -5,6 +5,7 @@ import { discoverServer, type DiscoveredServer } from "../client/discovery.ts";
 import { AnonTuiApp } from "./App.tsx";
 import { TuiApp, type TuiSessionClient } from "./state.ts";
 
+export * from "./commands.ts";
 export * from "./state.ts";
 export { AnonTuiApp } from "./App.tsx";
 

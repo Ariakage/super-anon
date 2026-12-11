@@ -1,13 +1,17 @@
 import type { TextareaRenderable } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { filterCommands, parseSlashInput } from "./commands.ts";
 import { formatElapsed, type TuiApp, type WorkerView } from "./state.ts";
 
 /**
  * Fullscreen OpenTUI layout (V1-17 upgrade): message stream with folded
  * system/tool lines on the left, a Workers/context sidebar on the
- * right, multiline composer at the bottom, and a status bar. All state
- * lives in {@link TuiApp} (`state.ts`); this component only renders it.
+ * right, multiline composer at the bottom, and a status bar. Typing
+ * `/xxx` in the composer (or pressing ctrl+p) opens the command menu:
+ * arrows navigate, Tab completes the selected command into the input,
+ * Enter executes it instead of sending a message. All state lives in
+ * {@link TuiApp} (`state.ts`); this component only renders it.
  */
 
 const STATE_COLORS: Readonly<Record<string, string>> = {
@@ -51,6 +55,9 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
   const [, setTick] = useState(0);
   const textareaRef = useRef<TextareaRenderable>(null);
   const { width, height } = useTerminalDimensions();
+  const [draft, setDraft] = useState("");
+  const [paletteMode, setPaletteMode] = useState<"ctrl-p" | null>(null);
+  const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     const unsubscribe = state.addChangeListener(() => {
@@ -65,20 +72,104 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
     };
   }, [state]);
 
+  const slashQuery = parseSlashInput(draft)?.name ?? "";
+  const effectiveMode =
+    paletteMode ?? (draft.startsWith("/") ? "slash" : null);
+  const query = effectiveMode === "ctrl-p" ? draft.replace(/^\//, "") : slashQuery;
+  const filtered = useMemo(() => filterCommands(query), [query]);
+  const menuActive = effectiveMode !== null;
+  const clampedSelected =
+    filtered.length === 0 ? 0 : Math.min(selected, filtered.length - 1);
+
+  useEffect(() => {
+    setSelected(0);
+  }, [query]);
+
+  const completeSelected = (): void => {
+    const command = filtered[clampedSelected];
+    if (command === undefined) {
+      return;
+    }
+    const completed = `${command.name} `;
+    textareaRef.current?.setText(completed);
+    setDraft(completed);
+    setSelected(0);
+  };
+
+  const executeSelected = (): void => {
+    const command = filtered[clampedSelected];
+    if (command === undefined) {
+      return;
+    }
+    const parsed = parseSlashInput(draft);
+    const args = parsed?.name === command.name.slice(1) ? parsed.args : "";
+    textareaRef.current?.setText("");
+    setDraft("");
+    setPaletteMode(null);
+    setSelected(0);
+    void state.executeCommand(command.name.slice(1), args).then((result) => {
+      if (result === "quit") {
+        onQuit();
+      }
+    });
+  };
+
   useKeyboard((key) => {
     if (key.ctrl && key.name === "c") {
       onQuit();
       return;
     }
+    if (key.ctrl && key.name === "p") {
+      setPaletteMode("ctrl-p");
+      setSelected(0);
+      return;
+    }
     if (key.ctrl && key.name === "o") {
       state.toggleExpanded();
+      return;
+    }
+    if (!menuActive) {
+      return;
+    }
+    if (key.name === "tab") {
+      key.preventDefault();
+      key.stopPropagation();
+      completeSelected();
+    } else if (key.name === "down") {
+      key.preventDefault();
+      key.stopPropagation();
+      setSelected((current) =>
+        filtered.length === 0 ? 0 : (current + 1) % filtered.length,
+      );
+    } else if (key.name === "up") {
+      key.preventDefault();
+      key.stopPropagation();
+      setSelected((current) =>
+        filtered.length === 0
+          ? 0
+          : (current - 1 + filtered.length) % filtered.length,
+      );
+    } else if (key.name === "escape") {
+      key.preventDefault();
+      key.stopPropagation();
+      if (effectiveMode === "ctrl-p") {
+        setPaletteMode(null);
+      } else {
+        textareaRef.current?.setText("");
+        setDraft("");
+      }
     }
   });
 
   const submitFromTextarea = (): void => {
+    if (menuActive) {
+      executeSelected();
+      return;
+    }
     const text = textareaRef.current?.plainText ?? "";
     if (state.submitText(text)) {
       textareaRef.current?.setText("");
+      setDraft("");
     }
   };
 
@@ -107,7 +198,11 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
             </span>
             <span fg="#666">{`  ${sessionLabel}`}</span>
           </text>
-          <scrollbox style={{ flexGrow: 1 }} stickyScroll={true} stickyStart="bottom">
+          <scrollbox
+            style={{ flexGrow: 1, minHeight: 0 }}
+            stickyScroll={true}
+            stickyStart="bottom"
+          >
             {state.transcript.length === 0 ? (
               <text fg="#666">No messages yet — type below and press enter.</text>
             ) : (
@@ -148,6 +243,35 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
               })
             )}
           </scrollbox>
+          {menuActive ? (
+            <box
+              style={{
+                border: true,
+                borderStyle: "single",
+                borderColor: "#444c56",
+                paddingLeft: 1,
+                paddingRight: 1,
+                marginTop: 1,
+                flexShrink: 0,
+              }}
+            >
+              <text fg="#80868b">
+                {effectiveMode === "ctrl-p"
+                  ? "Commands — type to filter · enter run · esc close"
+                  : "Commands"}
+              </text>
+              {filtered.length === 0 ? (
+                <text fg="#666">No matching commands</text>
+              ) : (
+                filtered.slice(0, 8).map((command, index) => (
+                  <text
+                    key={command.name}
+                    fg={index === clampedSelected ? "#79c0ff" : "#d0d7de"}
+                  >{`${index === clampedSelected ? "▸ " : "  "}${command.name}  ${command.description}`}</text>
+                ))
+              )}
+            </box>
+          ) : null}
           <box
             style={{
               border: true,
@@ -157,16 +281,20 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
               paddingRight: 1,
               height: 5,
               marginTop: 1,
+              flexShrink: 0,
             }}
           >
             <textarea
               ref={textareaRef}
               focused={true}
-              placeholder="Message the Router… (enter send · shift+enter newline)"
+              placeholder="Message the Router… (enter send · shift+enter newline · / commands · ctrl+p menu)"
               keyBindings={[
                 { name: "return", action: "submit" },
                 { name: "return", shift: true, action: "newline" },
               ]}
+              onContentChange={() => {
+                setDraft(textareaRef.current?.plainText ?? "");
+              }}
               onSubmit={submitFromTextarea}
               style={{ height: 3 }}
             />
@@ -208,7 +336,7 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
       </box>
       <box style={{ height: 1, paddingLeft: 1 }}>
         <text fg="#80868b">
-          {`${state.busy ? "● running" : "○ idle"} · ${activeWorkers} active · ~${contextTokens} tok · enter send · shift+enter newline · ctrl-o ${state.expanded ? "collapse" : "expand"} · ctrl-c quit`}
+          {`${state.busy ? "● running" : "○ idle"} · ${activeWorkers} active · ~${contextTokens} tok · enter send · shift+enter newline · / commands · ctrl+p menu · ctrl-o ${state.expanded ? "collapse" : "expand"} · ctrl-c quit`}
         </text>
       </box>
     </box>

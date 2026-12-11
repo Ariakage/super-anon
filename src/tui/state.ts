@@ -6,6 +6,7 @@ import type {
   SendMessageResponse,
   WorkerRef,
 } from "../protocol/index.ts";
+import { TUI_COMMANDS } from "./commands.ts";
 
 /** Options accepted by {@link TuiSessionClient.subscribeEvents}. */
 export interface TuiSubscribeEventsOptions {
@@ -19,6 +20,10 @@ export interface TuiSubscribeEventsOptions {
  */
 export interface TuiSessionClient {
   createSession(request?: CreateSessionRequest): Promise<CreateSessionResponse>;
+  listSessions(): Promise<{ sessions: readonly import("../protocol/index.ts").Session[] }>;
+  cancelSession(
+    sessionId: string,
+  ): Promise<import("../protocol/index.ts").CancelSessionResponse>;
   sendMessage(
     sessionId: string,
     request: SendMessageRequest,
@@ -135,6 +140,116 @@ export class TuiApp {
   toggleExpanded(): void {
     this.expanded = !this.expanded;
     this.#notify();
+  }
+
+  /** Start a fresh session in place of the current one (unsubscribe, reset, create, subscribe). */
+  async newSession(): Promise<void> {
+    const previous = this.#subscription;
+    this.#subscription = undefined;
+    if (previous !== undefined) {
+      await previous.unsubscribe().catch(() => undefined);
+    }
+    this.transcript = [];
+    this.workers.clear();
+    this.workerOutputs.clear();
+    this.busy = false;
+    const created = await this.#deps.client.createSession({ title: "TUI" });
+    this.sessionId = created.session.id;
+    this.#subscription = this.#deps.client.subscribeEvents(this.sessionId, (event) =>
+      this.handleEvent(event),
+    );
+    this.status = "idle";
+    this.transcript.push({ kind: "system", text: "New session started." });
+    this.#notify();
+  }
+
+  /**
+   * Execute a palette/slash command by name (without slash).
+   * Returns "quit" only for /quit; everything else is "handled"
+   * (including unknown commands, which render a system line).
+   * Never throws: failures surface as `[error] …` system lines.
+   */
+  async executeCommand(name: string, args: string): Promise<"handled" | "quit"> {
+    void args;
+    try {
+      switch (name) {
+        case "help": {
+          const lines = TUI_COMMANDS.map((c) => `${c.name} — ${c.description}`);
+          this.transcript.push({
+            kind: "system",
+            text: `Commands:\n${lines.join("\n")}`,
+          });
+          break;
+        }
+        case "new": {
+          await this.newSession();
+          return "handled";
+        }
+        case "sessions": {
+          const response = await this.#deps.client.listSessions();
+          const lines =
+            response.sessions.length === 0
+              ? "(no sessions)"
+              : response.sessions
+                  .map(
+                    (s) =>
+                      `- ${s.id.slice(0, 8)} ${s.title ?? "Session"} ${s.status}${
+                        s.id === this.sessionId ? " (current)" : ""
+                      }`,
+                  )
+                  .join("\n");
+          this.transcript.push({ kind: "system", text: `Sessions:\n${lines}` });
+          break;
+        }
+        case "status": {
+          const active = [...this.workers.values()].filter(
+            (w) => w.state === "queued" || w.state === "running",
+          ).length;
+          this.transcript.push({
+            kind: "system",
+            text: `session: ${this.sessionId ?? "-"}\nstatus: ${this.busy ? "running" : this.status}\nactive workers: ${active}\ncontext: ~${this.estimateContextTokens()} tok (est.)`,
+          });
+          break;
+        }
+        case "cancel": {
+          if (this.sessionId === undefined) {
+            this.transcript.push({ kind: "system", text: "no active session" });
+            break;
+          }
+          const result = await this.#deps.client.cancelSession(this.sessionId);
+          this.transcript.push({
+            kind: "system",
+            text: result.cancelled ? "cancelled" : "not running",
+          });
+          break;
+        }
+        case "clear": {
+          this.transcript = [];
+          break;
+        }
+        case "expand": {
+          this.toggleExpanded();
+          return "handled";
+        }
+        case "quit": {
+          return "quit";
+        }
+        default: {
+          this.transcript.push({
+            kind: "system",
+            text: `unknown command: /${name} (try /help)`,
+          });
+          break;
+        }
+      }
+    } catch (error) {
+      this.transcript.push({
+        kind: "system",
+        text: `[error] ${errorMessage(error)}`,
+      });
+    }
+    this.#notify();
+    return "handled";
   }
 
   /** Rough context estimate (chars/4 over the transcript) for the status bar. */

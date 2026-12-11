@@ -24,10 +24,39 @@ function envelope(timestampMs: number = Date.parse("2026-01-01T00:00:00.000Z")) 
 
 class FakeClient implements TuiSessionClient {
   sent: { sessionId: string; content: string }[] = [];
+  cancelCalls: string[] = [];
+  createCount = 0;
   handler: ((event: ProtocolEvent) => void) | undefined = undefined;
   unsubscribed = false;
 
+  async listSessions() {
+    return {
+      sessions: [
+        {
+          id: SESSION_ID,
+          title: "TUI",
+          status: "active" as const,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: "other-session-9",
+          title: "Earlier work",
+          status: "closed" as const,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+  }
+
+  async cancelSession(sessionId: string) {
+    this.cancelCalls.push(sessionId);
+    return { sessionId, cancelled: true };
+  }
+
   async createSession(): Promise<CreateSessionResponse> {
+    this.createCount += 1;
     return {
       session: {
         id: SESSION_ID,
@@ -151,6 +180,51 @@ describe("TuiApp state", () => {
   });
 });
 
+describe("TuiApp commands", () => {
+  test("help, sessions, status, cancel, clear, expand, unknown, quit", async () => {
+    const client = new FakeClient();
+    const app = new TuiApp({ client });
+    await app.init();
+
+    expect(await app.executeCommand("help", "")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("/help —");
+
+    expect(await app.executeCommand("sessions", "")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("(current)");
+    expect(app.transcript.at(-1)?.text).toContain("Earlier work");
+
+    expect(await app.executeCommand("status", "")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("active workers: 0");
+
+    expect(await app.executeCommand("cancel", "")).toBe("handled");
+    expect(client.cancelCalls).toEqual([SESSION_ID]);
+    expect(app.transcript.at(-1)?.text).toBe("cancelled");
+
+    expect(await app.executeCommand("expand", "")).toBe("handled");
+    expect(app.expanded).toBe(true);
+
+    expect(await app.executeCommand("bogus", "")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("unknown command: /bogus");
+
+    expect(await app.executeCommand("clear", "")).toBe("handled");
+    expect(app.transcript).toEqual([]);
+
+    expect(await app.executeCommand("quit", "")).toBe("quit");
+  });
+
+  test("/new rotates the session and resets the transcript", async () => {
+    const client = new FakeClient();
+    const app = new TuiApp({ client });
+    await app.init();
+    app.handleEvent({ ...envelope(), type: "assistant.delta", text: "old" });
+    expect(app.transcript).toHaveLength(1);
+    expect(await app.executeCommand("new", "")).toBe("handled");
+    expect(client.createCount).toBe(2);
+    expect(app.transcript).toEqual([{ kind: "system", text: "New session started." }]);
+    expect(app.busy).toBe(false);
+  });
+});
+
 describe("AnonTuiApp rendering (OpenTUI test renderer)", () => {
   test("renders transcript, folded system line, worker sidebar, and submits via textarea", async () => {
     const client = new FakeClient();
@@ -196,6 +270,70 @@ describe("AnonTuiApp rendering (OpenTUI test renderer)", () => {
       frame = setup.captureCharFrame();
       expect(frame).toContain("hello tui");
       expect(client.sent).toEqual([{ sessionId: SESSION_ID, content: "hello tui" }]);
+    } finally {
+      await setup.dispose();
+    }
+  });
+});
+
+describe("command palette (slash typing and ctrl+p)", () => {
+  test("typing /he filters, Tab completes into the input, Enter executes without sending", async () => {
+    const client = new FakeClient();
+    const state = new TuiApp({ client });
+    await state.init();
+    const setup = await testRender(<AnonTuiApp state={state} onQuit={() => {}} />, {
+      width: 100,
+      height: 30,
+    });
+    try {
+      await setup.mockInput.typeText("/he");
+      await setup.flush();
+      let frame = setup.captureCharFrame();
+      expect(frame).toContain("/help");
+
+      await setup.mockInput.pressTab();
+      await setup.flush();
+      frame = setup.captureCharFrame();
+      expect(frame).toContain("/help");
+      expect(client.sent).toEqual([]);
+
+      setup.mockInput.pressEnter();
+      await setup.waitFor(() =>
+        state.transcript.some((line) => line.text.startsWith("Commands:")),
+      );
+      await setup.flush();
+      expect(client.sent).toEqual([]);
+      frame = setup.captureCharFrame();
+      expect(frame).toContain("Commands:");
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("ctrl+p opens the menu, typing filters, Enter runs the selected command", async () => {
+    const client = new FakeClient();
+    const state = new TuiApp({ client });
+    await state.init();
+    const setup = await testRender(<AnonTuiApp state={state} onQuit={() => {}} />, {
+      width: 100,
+      height: 30,
+    });
+    try {
+      setup.mockInput.pressKey("p", { ctrl: true });
+      await setup.flush();
+      let frame = setup.captureCharFrame();
+      expect(frame).toContain("Commands — type to filter");
+      expect(frame).toContain("/new");
+
+      await setup.mockInput.typeText("can");
+      await setup.flush();
+      frame = setup.captureCharFrame();
+      expect(frame).toContain("/cancel");
+
+      setup.mockInput.pressEnter();
+      await setup.waitFor(() => client.cancelCalls.length === 1);
+      expect(client.cancelCalls).toEqual([SESSION_ID]);
+      expect(client.sent).toEqual([]);
     } finally {
       await setup.dispose();
     }
