@@ -23,6 +23,8 @@ export interface WorkerWorkItem {
   task: string;
   taskType: string;
   kind: WorkerKind;
+  /** Named ACP harness for kind "acp" items (settings.acpHarnesses key). */
+  harness?: string;
   modelId?: string;
   status: WorkerState;
 }
@@ -77,6 +79,8 @@ export interface SubtaskInput {
   taskType?: string;
   modelId?: string;
   kind?: WorkerKind;
+  /** Named ACP harness (settings.acpHarnesses key) for kind "acp". */
+  harness?: string;
 }
 
 /** The per-item result inside a {@link DispatchResult}. */

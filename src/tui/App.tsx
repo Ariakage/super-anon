@@ -798,6 +798,7 @@ export function AnonTuiApp(props: { state: TuiApp; onQuit: () => void }) {
           <text fg="#666">{`${state.transcript.length} messages`}</text>
           <text fg="#666">{`router: ${state.settings?.routerModel ?? "not set"}`}</text>
           <text fg="#666">{`effort: ${state.settings?.defaultEffort ?? "—"}`}</text>
+          <text fg="#666">{`harnesses: ${Object.keys(state.settings?.acpHarnesses ?? {}).length}`}</text>
           <text style={{ marginTop: 1 }} fg="#666">
             {state.expanded ? "ctrl-o collapse events" : "ctrl-o expand events"}
           </text>

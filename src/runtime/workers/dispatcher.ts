@@ -19,7 +19,12 @@ import type {
 } from "./types.ts";
 
 export interface WorkerDispatcherDeps {
-  runners: { native: WorkerRunner; acp?: WorkerRunner };
+  runners: {
+    native: WorkerRunner;
+    acp?: WorkerRunner;
+    /** Named ACP harnesses (settings.acpHarnesses keys), selected per subtask. */
+    acpRunners?: Readonly<Record<string, WorkerRunner>>;
+  };
   sink: RouterEventSink;
   picker?: WorkerModelPicker;
   limits?: Partial<WorkerLimits>;
@@ -129,12 +134,17 @@ function validateSubtasks(value: unknown): SubtaskInput[] {
     if (kind !== undefined && kind !== "native" && kind !== "acp") {
       throw new TypeError(`Subtask ${index} kind must be "native" or "acp"`);
     }
+    const harness = entry["harness"];
+    if (harness !== undefined && (typeof harness !== "string" || harness.trim() === "")) {
+      throw new TypeError(`Subtask ${index} harness must be a non-empty string`);
+    }
     return {
       title,
       task,
       ...(taskType !== undefined ? { taskType } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...(kind !== undefined ? { kind } : {}),
+      ...(harness !== undefined ? { harness } : {}),
     };
   });
 }
@@ -213,7 +223,11 @@ class Semaphore {
  * Publishing in both cases keeps frontends uniformly informed.
  */
 export class WorkerDispatcher {
-  readonly #runners: { native: WorkerRunner; acp?: WorkerRunner };
+  readonly #runners: {
+    native: WorkerRunner;
+    acp?: WorkerRunner;
+    acpRunners?: Readonly<Record<string, WorkerRunner>>;
+  };
   readonly #sink: RouterEventSink;
   readonly #picker: WorkerModelPicker | undefined;
   readonly #limits: WorkerLimits;
@@ -226,6 +240,13 @@ export class WorkerDispatcher {
     }
     if (deps.runners.acp !== undefined && typeof deps.runners.acp.run !== "function") {
       throw new TypeError("WorkerDispatcher acp runner must provide run()");
+    }
+    if (deps.runners.acpRunners !== undefined) {
+      for (const [name, runner] of Object.entries(deps.runners.acpRunners)) {
+        if (typeof runner?.run !== "function") {
+          throw new TypeError(`WorkerDispatcher acp harness "${name}" must provide run()`);
+        }
+      }
     }
     if (typeof deps.sink?.publish !== "function") {
       throw new TypeError("WorkerDispatcher requires a sink with publish()");
@@ -247,6 +268,7 @@ export class WorkerDispatcher {
       task: input.task,
       taskType: input.taskType ?? "general",
       kind: input.kind ?? "native",
+      ...(input.harness !== undefined ? { harness: input.harness } : {}),
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
       status: "queued",
     }));
@@ -368,12 +390,24 @@ export class WorkerDispatcher {
   }
 
   #runnerFor(item: WorkerWorkItem): WorkerRunner | undefined {
-    return item.kind === "native" ? this.#runners.native : this.#runners.acp;
+    if (item.kind === "native") {
+      return this.#runners.native;
+    }
+    if (item.harness !== undefined) {
+      return this.#runners.acpRunners?.[item.harness];
+    }
+    return this.#runners.acp;
   }
 
   #immediateFailure(item: WorkerWorkItem): WorkerFailure | undefined {
     if (this.#runnerFor(item) === undefined) {
-      return { kind: "error", message: `no ${item.kind} worker runner configured` };
+      return {
+        kind: "error",
+        message:
+          item.kind === "acp" && item.harness !== undefined
+            ? `no acp harness "${item.harness}" configured`
+            : `no ${item.kind} worker runner configured`,
+      };
     }
     if (item.kind === "native" && item.modelId === undefined) {
       return { kind: "error", message: "native worker has no modelId" };
@@ -541,6 +575,7 @@ export function createDispatchTool(dispatcher: WorkerDispatcher): DispatchTool {
               taskType: { type: "string" },
               modelId: { type: "string" },
               kind: { type: "string", enum: ["native", "acp"] },
+              harness: { type: "string", description: "Named ACP harness (kind acp only)" },
             },
             required: ["title", "task"],
             additionalProperties: false,

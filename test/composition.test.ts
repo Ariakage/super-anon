@@ -13,7 +13,8 @@ import {
   type RouterEventInput,
   type WorkerRunner,
 } from "../src/runtime/index.ts";
-import { createComposedSessionRunner } from "../src/server/index.ts";
+import { acpRunnerFromConfig, createComposedSessionRunner } from "../src/server/index.ts";
+import type { WorkerWorkItem } from "../src/runtime/index.ts";
 
 const providerConfig: ProviderConfig = {
   endpoints: [
@@ -349,6 +350,44 @@ describe("createComposedSessionRunner", () => {
       expect(seen[1]).toEqual({ model: "cheap-model", effort: "xhigh" });
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("acpRunnerFromConfig maps permission config onto the harness", async () => {
+    const fixture = join(import.meta.dir, "fixtures", "fake-acp-agent.ts");
+    const previous = process.env["FAKE_ACP_MODE"];
+    process.env["FAKE_ACP_MODE"] = "permission";
+    try {
+      const item: WorkerWorkItem = {
+        id: "w1",
+        title: "t",
+        task: "run echo",
+        taskType: "general",
+        kind: "acp",
+        status: "queued",
+      };
+      const ctx = { signal: AbortSignal.timeout(30_000), onOutput: () => undefined };
+
+      const denied = acpRunnerFromConfig("fake", {
+        command: [process.execPath, fixture],
+      });
+      expect((await denied.run(item, ctx)).status).toBe("failed");
+
+      const allowed = acpRunnerFromConfig("fake", {
+        command: [process.execPath, fixture],
+        permission: "allow",
+      });
+      const outcome = await allowed.run(item, ctx);
+      expect(outcome.status).toBe("completed");
+      if (outcome.status === "completed") {
+        expect(outcome.report.summary).toBe("done");
+      }
+    } finally {
+      if (previous === undefined) {
+        delete process.env["FAKE_ACP_MODE"];
+      } else {
+        process.env["FAKE_ACP_MODE"] = previous;
+      }
     }
   });
 });

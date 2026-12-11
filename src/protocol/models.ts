@@ -48,6 +48,19 @@ export interface MemoryScopeRef {
   id: string;
 }
 
+/**
+ * One configured ACP harness: a launch command the resident service
+ * spawns per ACP work item, plus how permission requests from it are
+ * answered. `permission` defaults to `deny`; `allow` auto-approves
+ * (the runner prefers least-privilege `allow_once`) and must be opted
+ * into explicitly per harness.
+ */
+export interface AcpHarnessConfig {
+  command: readonly string[];
+  cwd?: string;
+  permission?: "deny" | "allow";
+}
+
 /** User-level settings (`settings.json`), editable via the admin API/TUI. */
 export interface AnonSettings {
   /** Model id the Router itself runs on. */
@@ -56,6 +69,8 @@ export interface AnonSettings {
   defaultEffort?: ReasoningEffort;
   /** Per-model reasoning-effort overrides, keyed by model id. */
   modelEfforts?: Readonly<Record<string, ReasoningEffort>>;
+  /** Named ACP harnesses the Router can dispatch to, keyed by name. */
+  acpHarnesses?: Readonly<Record<string, AcpHarnessConfig>>;
   watchdog?: {
     idleTimeoutMs?: number;
     maxRunMs?: number;

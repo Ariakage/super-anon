@@ -458,6 +458,21 @@ export class TuiApp {
           this.transcript.push({ kind: "system", text: lines });
           break;
         }
+        case "harness": {
+          const current = await this.#currentSettings();
+          const entries = Object.entries(current.acpHarnesses ?? {});
+          const lines =
+            entries.length === 0
+              ? "(none configured — add acpHarnesses to settings.json)"
+              : entries
+                  .map(
+                    ([name, cfg]) =>
+                      `- ${name}: ${cfg.command.join(" ")} (permission=${cfg.permission ?? "deny"})`,
+                  )
+                  .join("\n");
+          this.transcript.push({ kind: "system", text: `ACP harnesses:\n${lines}` });
+          break;
+        }
         case "quit": {
           return "quit";
         }

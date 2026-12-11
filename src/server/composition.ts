@@ -1,5 +1,7 @@
+import type { AcpHarnessConfig } from "../protocol/index.ts";
 import {
   buildCandidates,
+  createAcpWorkerRunner,
   createDispatchTool,
   createHttpModelClient,
   createMemoryHooks,
@@ -84,6 +86,25 @@ export interface CompositionDeps {
   workerLimits?: Partial<WorkerLimits>;
   now?: () => Date;
   idFactory?: () => string;
+}
+
+/**
+ * Build one named ACP runner from its settings entry. Permission
+ * requests are denied unless the harness explicitly opts into
+ * `permission: "allow"` (auto-approve) in settings — configuring a
+ * harness is the trust decision, per-harness.
+ */
+export function acpRunnerFromConfig(
+  name: string,
+  config: AcpHarnessConfig,
+): WorkerRunner {
+  return createAcpWorkerRunner({
+    command: config.command,
+    harness: name,
+    ...(config.cwd !== undefined ? { cwd: config.cwd } : {}),
+    permissionPolicy: async () =>
+      config.permission === "allow" ? "allow" : "deny",
+  });
 }
 
 function failedResult(error: string): RouterRunResult {
@@ -196,11 +217,18 @@ export function createComposedSessionRunner(
         timeoutMs: limits.timeoutPerWorkerMs,
         ...(deps.now !== undefined ? { now: deps.now } : {}),
       });
+    const acpRunners: Record<string, WorkerRunner> = {};
+    for (const [name, harnessConfig] of Object.entries(
+      settings.acpHarnesses ?? {},
+    )) {
+      acpRunners[name] = acpRunnerFromConfig(name, harnessConfig);
+    }
     const dispatcher = new WorkerDispatcher({
-      runners:
-        deps.acpRunner !== undefined
-          ? { native: nativeRunner, acp: deps.acpRunner }
-          : { native: nativeRunner },
+      runners: {
+        native: nativeRunner,
+        ...(deps.acpRunner !== undefined ? { acp: deps.acpRunner } : {}),
+        ...(Object.keys(acpRunners).length > 0 ? { acpRunners } : {}),
+      },
       sink: input.sink,
       picker,
       limits,

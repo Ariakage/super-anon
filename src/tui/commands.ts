@@ -24,6 +24,7 @@ export const TUI_COMMANDS: readonly TuiCommandMeta[] = [
   { name: "/score", description: "Set a benchmark score: /score <modelId> <benchmark> <value>" },
   { name: "/settings", description: "Open model settings (popup)" },
   { name: "/memory", description: "List long-term memories" },
+  { name: "/harness", description: "List configured ACP harnesses" },
   { name: "/quit", description: "Quit the TUI" },
 ];
 

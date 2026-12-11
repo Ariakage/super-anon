@@ -674,4 +674,37 @@ describe("WorkerDispatcher", () => {
     ]);
     expect(dispatchResult?.results.map((entry) => entry.status)).toEqual(["done", "done"]);
   });
+
+  test("named ACP harness selects its runner; unknown harness fails per-item", async () => {
+    const { sink } = collectingSink();
+    const completed = (summary: string): WorkerRunnerOutcome => ({
+      status: "completed",
+      report: { summary, artifacts: [], errors: [] },
+    });
+    const native = recordingRunner("native", async () => completed("native"));
+    const codex = recordingRunner("acp", async () => completed("via codex"));
+    const pi = recordingRunner("acp", async () => completed("via pi"));
+    const dispatcher = new WorkerDispatcher({
+      runners: {
+        native: native.runner,
+        acpRunners: { codex: codex.runner, pi: pi.runner },
+      },
+      sink,
+      idFactory: sequentialIds("w"),
+      now: fixedNow,
+    });
+
+    const result = await dispatcher.dispatch([
+      { title: "A", task: "do a", kind: "acp", harness: "codex" },
+      { title: "B", task: "do b", kind: "acp", harness: "pi" },
+      { title: "C", task: "do c", kind: "acp", harness: "missing" },
+    ]);
+
+    expect(codex.calls.map((c) => c.title)).toEqual(["A"]);
+    expect(pi.calls.map((c) => c.title)).toEqual(["B"]);
+    expect(result.results.map((r) => r.status)).toEqual(["done", "done", "failed"]);
+    expect(result.results[2]?.failure?.message).toContain(
+      'no acp harness "missing" configured',
+    );
+  });
 });

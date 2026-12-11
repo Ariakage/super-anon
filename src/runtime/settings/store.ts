@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   REASONING_EFFORTS,
+  type AcpHarnessConfig,
   type AnonSettings,
   type ReasoningEffort,
 } from "../../protocol/index.ts";
@@ -32,7 +33,11 @@ const SETTING_KEYS: ReadonlySet<string> = new Set([
   "defaultEffort",
   "modelEfforts",
   "watchdog",
+  "acpHarnesses",
 ]);
+
+const ACP_HARNESS_KEYS: readonly string[] = ["command", "cwd", "permission"];
+const ACP_HARNESS_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 
 const WATCHDOG_KEYS: readonly string[] = [
   "idleTimeoutMs",
@@ -74,6 +79,7 @@ export function parseAnonSettings(input: unknown): AnonSettings {
       maxRunMs?: number;
       intervalMs?: number;
     };
+    acpHarnesses?: Record<string, AcpHarnessConfig>;
   } = {};
 
   if ("routerModel" in input) {
@@ -145,6 +151,67 @@ export function parseAnonSettings(input: unknown): AnonSettings {
         }
       }
       settings.watchdog = watchdog;
+    }
+  }
+  if ("acpHarnesses" in input) {
+    const raw: unknown = input["acpHarnesses"];
+    if (!isPlainObject(raw)) {
+      issues.push("acpHarnesses must be a plain object");
+    } else {
+      const harnesses: Record<string, AcpHarnessConfig> = {};
+      for (const [name, rawConfig] of Object.entries(raw)) {
+        const label = `acpHarnesses["${name}"]`;
+        if (!ACP_HARNESS_NAME_PATTERN.test(name)) {
+          issues.push(`${label} name must match ${ACP_HARNESS_NAME_PATTERN.source}`);
+          continue;
+        }
+        if (!isPlainObject(rawConfig)) {
+          issues.push(`${label} must be a plain object`);
+          continue;
+        }
+        for (const key of Object.keys(rawConfig)) {
+          if (!ACP_HARNESS_KEYS.includes(key)) {
+            issues.push(`${label} has unknown key "${key}"`);
+          }
+        }
+        const rawCommand: unknown = rawConfig["command"];
+        let command: string[] | undefined;
+        if (
+          !Array.isArray(rawCommand) ||
+          rawCommand.length === 0 ||
+          rawCommand.some((part) => typeof part !== "string" || part.trim() === "")
+        ) {
+          issues.push(`${label}.command must be a non-empty array of non-empty strings`);
+        } else {
+          command = rawCommand.map((part) => part);
+        }
+        let cwd: string | undefined;
+        if ("cwd" in rawConfig) {
+          const rawCwd: unknown = rawConfig["cwd"];
+          if (typeof rawCwd !== "string" || rawCwd.trim() === "") {
+            issues.push(`${label}.cwd must be a non-empty string`);
+          } else {
+            cwd = rawCwd;
+          }
+        }
+        let permission: "deny" | "allow" | undefined;
+        if ("permission" in rawConfig) {
+          const rawPermission: unknown = rawConfig["permission"];
+          if (rawPermission !== "deny" && rawPermission !== "allow") {
+            issues.push(`${label}.permission must be "deny" or "allow"`);
+          } else {
+            permission = rawPermission;
+          }
+        }
+        if (command !== undefined) {
+          harnesses[name] = {
+            command,
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(permission !== undefined ? { permission } : {}),
+          };
+        }
+      }
+      settings.acpHarnesses = harnesses;
     }
   }
 

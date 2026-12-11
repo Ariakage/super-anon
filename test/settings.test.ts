@@ -31,6 +31,33 @@ describe("parseAnonSettings", () => {
     });
   });
 
+  test("accepts acpHarnesses entries and rejects bad names/commands/permissions", () => {
+    expect(
+      parseAnonSettings({
+        acpHarnesses: {
+          codex: { command: ["codex-acp"], permission: "allow" },
+          pi: { command: ["pi-acp"], cwd: "/tmp/ws" },
+        },
+      }).acpHarnesses?.["codex"]?.permission,
+    ).toBe("allow");
+    expect(() =>
+      parseAnonSettings({ acpHarnesses: { "Bad Name": { command: ["x"] } } }),
+    ).toThrow(/acpHarnesses/);
+    expect(() =>
+      parseAnonSettings({ acpHarnesses: { ok: { command: [] } } }),
+    ).toThrow(/command/);
+    expect(() =>
+      parseAnonSettings({
+        acpHarnesses: { ok: { command: ["x"], permission: "sometimes" } },
+      }),
+    ).toThrow(/permission/);
+    expect(() =>
+      parseAnonSettings({
+        acpHarnesses: { ok: { command: ["x"], bogus: 1 } },
+      }),
+    ).toThrow(/unknown key/);
+  });
+
   test("collects issues for bad effort, blank router, unknown keys", () => {
     let caught: unknown;
     try {

@@ -27,7 +27,11 @@ class FakeClient implements TuiSessionClient {
   sent: { sessionId: string; content: string }[] = [];
   cancelCalls: string[] = [];
   createCount = 0;
-  settings: Record<string, unknown> = { routerModel: "m1", defaultEffort: "medium" };
+  settings: Record<string, unknown> = {
+    routerModel: "m1",
+    defaultEffort: "medium",
+    acpHarnesses: { codex: { command: ["codex-acp"], permission: "allow" } },
+  };
   models: { id: string; tags?: string[]; effort?: string; benchmarks?: Record<string, number> }[] = [
     { id: "m1", tags: ["fast"], benchmarks: { coding: 80 } },
     { id: "m2" },
@@ -445,6 +449,9 @@ describe("model settings commands", () => {
     expect(await app.executeCommand("model", "m2")).toBe("handled");
     expect(client.savedSettings.at(-1)).toMatchObject({ routerModel: "m2" });
     expect(app.settings?.routerModel).toBe("m2");
+
+    expect(await app.executeCommand("harness", "")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("codex: codex-acp (permission=allow)");
   });
 });
 
