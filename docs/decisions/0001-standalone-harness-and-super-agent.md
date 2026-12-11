@@ -12,12 +12,13 @@ anon needs to work on tasks itself and also coordinate other agents. The first d
 anon has two modes on equal footing:
 
 - **Standalone harness**: anon runs its own agent loop, calling models, executing tools, and feeding results back to the model until the task ends.
-- **Super Agent**: anon delegates to third-party harnesses over ACP ([0002](0002-delegate-over-acp.md)) and has a strong model dispatch small teams ([0005](0005-strong-model-dispatches-small-team.md)).
+- **Super Agent**: a strong-model Router dispatches Workers, which are native sub-agents and third-party harnesses over ACP ([0002](0002-delegate-over-acp.md), [0005](0005-router-and-workers.md)).
 
 Neither mode is a fallback for the other.
 
 ## Consequences
 
 - Shared parts (model access, tools, model selection, memory) serve both modes, not just the loop.
-- The v1 core skeleton includes both the native loop and ACP delegation ([0008](0008-v1-core-skeleton-scope.md)).
+- The Router's loop without Workers is the standalone harness, so both modes share one loop.
+- v1 includes both modes: the Router's loop and lightweight concurrent dispatch to Workers ([0008](0008-v1-core-skeleton-scope.md)).
 - AGENTS.md describes the two modes as equals.

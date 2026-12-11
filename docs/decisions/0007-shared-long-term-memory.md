@@ -9,7 +9,8 @@ The architecture sketch attaches long-term memory to the Super Agent, persisting
 
 ## Decision
 
-anon keeps long-term memory that persists across sessions and is shared across surfaces and channels.
+- anon keeps long-term memory that persists across sessions, is shared across surfaces and channels, and is recalled on demand.
+- It lands in v2. v1 defines only the hooks where memory plugs into the Router's loop ([0008](0008-v1-core-skeleton-scope.md)).
 
 ## Consequences
 
@@ -18,5 +19,5 @@ anon keeps long-term memory that persists across sessions and is shared across s
 ## Open questions
 
 - Storage, retention, and forgetting.
+- How on-demand recall decides what to fetch.
 - Scope and isolation: what is shared across users, groups, and surfaces, and how secrets stay out.
-- When this lands: it is not yet scheduled ([0008](0008-v1-core-skeleton-scope.md)).

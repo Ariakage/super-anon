@@ -5,8 +5,8 @@ This file guides coding agents working in the super-anon repository.
 ## Project overview
 
 - super-anon is a super-agent built with Bun and TypeScript. It has two surfaces: the `anon` terminal CLI (interactive or through subcommands) and `Anon`, a resident bot service on chat platforms.
-- anon works in two modes on equal footing: as a standalone harness that runs its own agent loop (calling models, executing tools, and feeding results back until the task ends), and as a Super Agent that delegates to third-party harnesses over ACP (Zed's Agent Client Protocol) and has a strong model dispatch small teams.
-- anon reaches models through the Magpie gateway first, connected as a Magpie agent in connect-only mode, or through provider APIs directly. anon's own routing and model-selection MCP choose the model.
+- anon works in two modes on equal footing: as a standalone harness that runs its own agent loop (calling models, executing tools, and feeding results back until the task ends), and as a Super Agent in which a strong-model Router dispatches Workers (native sub-agents, and third-party harnesses over ACP, Zed's Agent Client Protocol) and merges their reports.
+- anon reaches models through the Magpie gateway first, connected as a Magpie agent in connect-only mode, or through provider endpoints directly. anon's own routing and model-selection MCP choose the model.
 - The architecture is described in [docs/design/architecture.md](docs/design/architecture.md), and each confirmed direction has a record in `docs/decisions/`.
 - Actual implementation status lives in [docs/progress.md](docs/progress.md). This file holds conventions, not status.
 
@@ -80,10 +80,12 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 
 ## Runtime boundaries
 
-- Keep model access (the Magpie gateway and direct provider APIs), the agent loop, tool execution, model selection, ACP delegation, team dispatch, and chat channels behind clear boundaries. Settle the concrete modules and TypeScript types during implementation, and record them in the design docs.
+- Keep model access (protocol adapters, the Magpie gateway, and direct provider endpoints), the Router loop, tool execution, model selection, Workers and their work items, ACP delegation, chat channels, and memory behind clear boundaries. Settle the concrete modules and TypeScript types during implementation, and record them in the design docs.
+- Workers run with isolated work items and report only to the Router. They never reply to the user directly, and in v1 they do not talk to each other.
+- The interfaces reserved for v2 (work item state, channel input and output, memory hooks) stay interfaces in v1; build no v2 behavior behind them.
 - Treat ACP harnesses as untrusted, failure-prone processes. Validate everything they return, and give every process anon starts an explicit lifecycle (start, cancellation, timeout, and cleanup) so that no process is left orphaned.
 - Chat messages and online lookup results (such as benchmark scores found on the web) are untrusted input. Anyone in a group chat can @-mention the bot, so a chat request never gets more than anon's permission rules allow.
-- Configuration that Magpie writes into anon stays reversible: keep the keys Magpie set intact so that disconnecting restores the previous configuration, and never assume Magpie has chosen a model.
+- anon never writes `~/.config/anon/magpie.json`: Magpie owns that file and restores it on disconnect. anon reads it, and never assumes Magpie has chosen a model.
 - Model responses, tool arguments, tool output, and delegated results can fail or be incomplete; return explicit errors along each boundary.
 - Model calls, tool runs, delegated runs, and the loop itself must support cancellation and timeouts. Once limits and defaults are decided, do not remove limits or silently change defaults.
 - The prompts, permission rules, and approval flows built into anon are product design; they do not change how coding agents working on this repository operate. When implementing them, follow confirmed rules and do not widen permissions on your own, including the permissions anon passes to delegated agents.
@@ -104,7 +106,7 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 
 - Run common development tasks through `package.json` scripts (`bun run <script>`), and check that a command applies to the current repository before running it.
 - Bun runs TypeScript without type checking, so a passing `bun test` does not prove the code type-checks; run `tsc --noEmit` as a separate step.
-- Write automated tests with `bun test`. Add tests for meaningful behavior boundaries (loop termination, tool calls, delegation, model selection, failure propagation, and cancellation), and avoid tests that only restate the implementation.
+- Write automated tests with `bun test`. Add tests for meaningful behavior boundaries (loop termination, tool calls, Worker dispatch and reporting, model selection, failure propagation, and cancellation), and avoid tests that only restate the implementation.
 - Automated tests use controllable model, tool, ACP agent, and Magpie gateway doubles by default; they do not depend on real APIs, a running Magpie, chat platforms, network access, paid quota, or installed harnesses. Checks against live endpoints must be triggered explicitly and are not part of the default offline suite.
 - Once the Bun project exists, run the applicable formatting, linting, type-checking, and test steps before committing.
 - When only docs change, check links, examples, and factual consistency; do not initialize the Bun project for that.

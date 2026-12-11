@@ -9,15 +9,20 @@ As a Super Agent, anon hands work to third-party agent harnesses. A shared proto
 
 ## Decision
 
-anon talks to third-party harnesses over ACP, Zed's [Agent Client Protocol](https://agentclientprotocol.com). anon acts as the ACP client, and each harness runs as an ACP agent.
+- anon talks to third-party harnesses over ACP, Zed's [Agent Client Protocol](https://agentclientprotocol.com). anon acts as the ACP client, and each harness runs as an ACP agent.
+- anon uses the official TypeScript SDK, [`@agentclientprotocol/sdk`](https://github.com/agentclientprotocol/typescript-sdk), and targets ACP protocol version 1.
+- The client is generic: any ACP agent works once its launch command is configured, with no special cases for individual agents.
+- Acceptance runs against two real harnesses: Codex through the `codex-acp` adapter, and Gemini CLI through `gemini --acp`.
+- ACP harnesses are one of the two kinds of Workers ([0005](0005-router-and-workers.md)).
 
 ## Consequences
 
 - anon starts and owns each harness process, including its start, cancellation, timeout, and cleanup.
 - When a harness asks for permission, anon decides under its own permission rules and never grants more than it holds.
 - Harness output is untrusted input and is validated before use.
-- Tests use ACP agent doubles, not installed harnesses.
+- The SDK is a runtime dependency; it keeps the protocol implementation in step with the specification.
+- Automated tests use ACP agent doubles. The acceptance runs need Codex and Gemini CLI installed, so they are triggered explicitly and are not part of the default offline suite.
 
 ## Open questions
 
-- Which ACP agents to support first, and which ACP version to target.
+- Which client capabilities anon offers harnesses in v1 (file system access, terminals), and under which permission rules.
