@@ -23,6 +23,7 @@ As a Super Agent, anon hands work to third-party agent harnesses. A shared proto
 - Harness output is untrusted input and is validated before use.
 - The SDK is a runtime dependency; it keeps the protocol implementation in step with the specification.
 - Automated tests use ACP agent doubles. The acceptance runs need Codex and Gemini CLI installed, so they are triggered explicitly and are not part of the default offline suite.
+- 2026-12-11: Google deprecated Gemini Code Assist OAuth for individuals — the Gemini CLI sign-in now tells users to migrate to the Antigravity suite. The Antigravity CLI (`agy acp`, an ACP stdio server speaking protocol version 1) was acceptance-tested the same day and is a third accepted harness. `gemini --acp` remains accepted where API-key authentication is configured; the gated acceptance tests cover all three (`ANON_ACP_CODEX_COMMAND`, `ANON_ACP_GEMINI_COMMAND`, `ANON_ACP_AGY_COMMAND`).
 
 ## Open questions
 

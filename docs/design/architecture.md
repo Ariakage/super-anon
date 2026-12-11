@@ -113,7 +113,7 @@ flowchart TB
 
 ### ACP delegation
 
-anon is a generic ACP client built on the official TypeScript SDK, `@agentclientprotocol/sdk`, targeting protocol version 1. Any ACP agent works once its launch command is configured. Each harness runs in a process that anon starts and owns, and an abnormal exit ends that Worker with a failure report. Acceptance runs against Codex (through `codex-acp`) and Gemini CLI (through `gemini --acp`) ([0002](../decisions/0002-delegate-over-acp.md)).
+anon is a generic ACP client built on the official TypeScript SDK, `@agentclientprotocol/sdk`, targeting protocol version 1. Any ACP agent works once its launch command is configured. Each harness runs in a process that anon starts and owns, and an abnormal exit ends that Worker with a failure report. Acceptance runs against Codex (through `codex-acp`), Gemini CLI (through `gemini --acp`, API-key auth), and Antigravity CLI (through `agy acp`) ([0002](../decisions/0002-delegate-over-acp.md)).
 
 ### Model access
 
