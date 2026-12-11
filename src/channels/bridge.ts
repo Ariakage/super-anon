@@ -9,10 +9,9 @@ import type {
  * channels run as a client of the resident `anon serve` (0012), exactly
  * like the CLI and TUI.
  *
- * Note on scope: the loopback HTTP contract has no memory-scope field, so
- * `scope` passed to `send` is accepted and currently dropped on this
- * transport. An in-process server bridge can honor it later without
- * changing the {@link ChannelBridge} interface.
+ * Scope: `SendMessageRequest.memoryScope` exists on the wire contract,
+ * so a scope passed to `send` is forwarded verbatim; without one the
+ * body carries only `content` and the server applies its default.
  */
 export function createSessionClientBridge(client: SessionClient): ChannelBridge {
   return {
@@ -29,10 +28,10 @@ export function createSessionClientBridge(client: SessionClient): ChannelBridge 
       text: string,
       scope?: MemoryScopeRef,
     ): Promise<void> {
-      // Accepted for the interface; dropped on the loopback transport
-      // (no memory-scope field in the HTTP contract). See module note.
-      void scope;
-      await client.sendMessage(sessionId, { content: text });
+      await client.sendMessage(sessionId, {
+        content: text,
+        ...(scope !== undefined ? { memoryScope: scope } : {}),
+      });
     },
     subscribe(sessionId, handler) {
       const subscription = client.subscribeEvents(sessionId, handler);

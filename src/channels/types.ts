@@ -9,8 +9,7 @@ import type { ProtocolEvent } from "../protocol/index.ts";
 
 /**
  * A memory scope reference, structurally the memory store's scope. The
- * loopback HTTP bridge currently cannot transmit it (see bridge.ts); an
- * in-process bridge can honor it later.
+ * loopback HTTP bridge forwards it as `memoryScope` (see bridge.ts).
  */
 export interface MemoryScopeRef {
   kind: string;

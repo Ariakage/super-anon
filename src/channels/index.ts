@@ -8,6 +8,7 @@ import {
 } from "./config.ts";
 import type { ChannelsConfig } from "./config.ts";
 import { ChannelRuntime } from "./framework.ts";
+import { LarkAdapter } from "./lark.ts";
 import { openChannelStore, defaultAnonDbPath } from "./store.ts";
 import { TelegramAdapter } from "./telegram.ts";
 import type { ChannelAdapter } from "./types.ts";
@@ -17,6 +18,7 @@ export * from "./store.ts";
 export * from "./bridge.ts";
 export * from "./framework.ts";
 export * from "./telegram.ts";
+export * from "./lark.ts";
 export * from "./config.ts";
 
 export interface RunChannelsDeps {
@@ -43,8 +45,8 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
  * given). Like the TUI, this discovers the service but does not
  * auto-start it: when none is found it fails with instructions.
  *
- * This step-1 wiring starts Telegram when configured; a Lark section is
- * parsed and allowlisted but its adapter lands next.
+ * Telegram and/or Lark adapters start when their config sections are
+ * present; with neither configured this fails like a missing service.
  */
 export async function runChannels(deps: RunChannelsDeps = {}): Promise<number> {
   const discover =
@@ -66,28 +68,43 @@ export async function runChannels(deps: RunChannelsDeps = {}): Promise<number> {
       : await loadChannelsConfig();
 
   const telegramConfig = config.telegram;
-  if (telegramConfig === undefined) {
-    // No adapter is implemented for a Lark-only config yet (step 2).
+  const larkConfig = config.lark;
+  if (telegramConfig === undefined && larkConfig === undefined) {
     throw new Error("no channels configured");
   }
 
   const store = openChannelStore(deps.dbPath ?? defaultAnonDbPath());
   try {
-    const rawOffset = store.getKv("telegram.offset");
-    const parsedOffset =
-      rawOffset !== undefined ? Number.parseInt(rawOffset, 10) : undefined;
-    const adapters: ChannelAdapter[] = [
-      new TelegramAdapter({
-        botToken: telegramConfig.botToken,
-        ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
-        ...(parsedOffset !== undefined && Number.isInteger(parsedOffset)
-          ? { initialOffset: parsedOffset }
-          : {}),
-        onOffset: (offset: number): void => {
-          store.setKv("telegram.offset", String(offset));
-        },
-      }),
-    ];
+    const adapters: ChannelAdapter[] = [];
+    if (telegramConfig !== undefined) {
+      const rawOffset = store.getKv("telegram.offset");
+      const parsedOffset =
+        rawOffset !== undefined ? Number.parseInt(rawOffset, 10) : undefined;
+      adapters.push(
+        new TelegramAdapter({
+          botToken: telegramConfig.botToken,
+          ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
+          ...(parsedOffset !== undefined && Number.isInteger(parsedOffset)
+            ? { initialOffset: parsedOffset }
+            : {}),
+          onOffset: (offset: number): void => {
+            store.setKv("telegram.offset", String(offset));
+          },
+        }),
+      );
+    }
+    if (larkConfig !== undefined) {
+      adapters.push(
+        new LarkAdapter({
+          appId: larkConfig.appId,
+          appSecret: larkConfig.appSecret,
+          ...(larkConfig.region !== undefined
+            ? { region: larkConfig.region }
+            : {}),
+          ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
+        }),
+      );
+    }
 
     const bridge = createSessionClientBridge(client);
     const runtime = new ChannelRuntime({
