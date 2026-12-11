@@ -508,7 +508,19 @@ describe("createSessionRequestHandler websocket upgrade", () => {
     );
     expect(result).toBeUndefined();
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.options).toEqual({ data: { sessionId: session.id } });
+    expect(calls[0]?.options).toEqual({ data: { sessionId: session.id, replay: false } });
+  });
+
+  test("replay=1 in the query is carried into the upgrade data", async () => {
+    const { handler, service } = makeHandler();
+    const { session } = await service.createSession();
+    const calls: UpgradeCall[] = [];
+    const result = await handler(
+      new Request(`${BASE}/sessions/${session.id}/events?token=${TOKEN}&replay=1`),
+      fakeUpgradeServer(calls),
+    );
+    expect(result).toBeUndefined();
+    expect(calls[0]?.options).toEqual({ data: { sessionId: session.id, replay: true } });
   });
 
   test("unknown session is 404 session_not_found before any upgrade", async () => {

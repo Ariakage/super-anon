@@ -107,10 +107,14 @@ export async function initWebUi(): Promise<void> {
     }
     state.selectSession(sessionId);
     state.setStatus("live");
-    const subscription = client.subscribeEvents(sessionId, (event) => {
-      state.applyEvent(event);
-      renderDynamic();
-    });
+    const subscription = client.subscribeEvents(
+      sessionId,
+      (event) => {
+        state.applyEvent(event);
+        renderDynamic();
+      },
+      { replay: true },
+    );
     unsubscribe = subscription.unsubscribe;
     renderSessions();
     renderDynamic();

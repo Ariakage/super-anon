@@ -538,7 +538,8 @@ export function createSessionRequestHandler(
               "websocket upgrade is unavailable",
             );
           }
-          const upgraded = server.upgrade(request, { data: { sessionId } });
+          const replay = url.searchParams.get("replay") === "1";
+          const upgraded = server.upgrade(request, { data: { sessionId, replay } });
           if (!upgraded) {
             throw new HttpRequestError(
               500,

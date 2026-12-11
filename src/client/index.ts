@@ -104,6 +104,11 @@ export interface SubscribeEventsOptions {
   onError?: (error: unknown) => void;
   /** Aborting this signal unsubscribes. */
   signal?: AbortSignal;
+  /**
+   * When true, the server replays the session's stored events (in
+   * sequence order) right after the socket opens, before live events.
+   */
+  replay?: boolean;
 }
 
 export interface SessionEventSubscription {
@@ -275,7 +280,9 @@ export class SessionClient {
     if (typeof onEvent !== "function") {
       throw new TypeError("subscribeEvents requires an onEvent callback");
     }
-    const socket = this.#webSocketFactory(this.#eventsUrl(encodedSessionId));
+    const socket = this.#webSocketFactory(
+      this.#eventsUrl(encodedSessionId, options?.replay === true),
+    );
     const signal = options?.signal;
 
     let active = true;
@@ -396,14 +403,15 @@ export class SessionClient {
     return subscription;
   }
 
-  #eventsUrl(encodedSessionId: string): string {
+  #eventsUrl(encodedSessionId: string, replay = false): string {
     let wsBase = this.#baseUrl;
     if (wsBase.startsWith("http://")) {
       wsBase = `ws://${wsBase.slice("http://".length)}`;
     } else if (wsBase.startsWith("https://")) {
       wsBase = `wss://${wsBase.slice("https://".length)}`;
     }
-    return `${wsBase}/sessions/${encodedSessionId}/events?token=${encodeURIComponent(this.#token)}`;
+    const replayParam = replay ? "&replay=1" : "";
+    return `${wsBase}/sessions/${encodedSessionId}/events?token=${encodeURIComponent(this.#token)}${replayParam}`;
   }
 
   async #request<T>(

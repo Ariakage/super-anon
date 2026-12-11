@@ -52,6 +52,7 @@ Options:
 
 interface WebSocketData {
   sessionId: string;
+  replay?: boolean;
 }
 
 /** Generates a per-start token: 32 random bytes, hex-encoded. */
@@ -254,16 +255,20 @@ export async function startSessionServer(
     fetch: (request, bunServer) => handler(request, bunServer),
     websocket: {
       open(ws) {
-        const { sessionId } = ws.data;
+        const { sessionId, replay } = ws.data;
         let unsubscribe: () => void;
         try {
-          unsubscribe = service.subscribe(sessionId, (event: ProtocolEvent) => {
-            try {
-              ws.send(JSON.stringify(event));
-            } catch {
-              // One dead socket must not break publishing.
-            }
-          });
+          unsubscribe = service.subscribe(
+            sessionId,
+            (event: ProtocolEvent) => {
+              try {
+                ws.send(JSON.stringify(event));
+              } catch {
+                // One dead socket must not break publishing.
+              }
+            },
+            replay === true ? { replay: true } : undefined,
+          );
         } catch {
           try {
             ws.close();

@@ -423,6 +423,13 @@ describe("SessionClient subscribeEvents", () => {
     await subscription.unsubscribe();
   });
 
+  test("replay option appends replay=1 to the events URL", async () => {
+    const { client, sockets } = makeWebSocketClient();
+    const subscription = client.subscribeEvents("ses-1", () => {}, { replay: true });
+    expect(sockets[0]?.url).toContain("replay=1");
+    await subscription.unsubscribe();
+  });
+
   test("unsubscribe resolves immediately after a server-initiated close", async () => {
     const { client, sockets } = makeWebSocketClient();
     const subscription = client.subscribeEvents("ses-1", () => {});
