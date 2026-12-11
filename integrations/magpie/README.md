@@ -48,9 +48,11 @@ and such a plugin *must* have a `connect`, which is why this folder has
 the documented `agent` fields used above (`id`, `name`, `bin`, `config`,
 `format`), that `connect` is given `gateway` (`url`, `v1`, `key`), `models`
 (each with an `id`), and `agent` (`id`, `config`), and that it is called
-again when Magpie's models change. `connect` here writes only model ids,
-not protocols: how gateway models map to anon's model protocols is still
-open ([0009](../../docs/decisions/0009-model-access-magpie-first.md)).
+again when Magpie's models change. `connect` here writes each model as
+`{id, protocol}`, deriving the protocol from the model's
+`native_endpoints` (Chat Completions fallback when a model lists none);
+direct endpoints are the other model source
+([0009](../../docs/decisions/0009-model-access-magpie-first.md)).
 
 Assumed, not verified: that `anon` is not one of Magpie's built-in agent
 ids (a plugin may not reuse one); the minimum Magpie version that supports

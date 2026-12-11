@@ -9,7 +9,7 @@ interface AgentModule {
   agent: Record<string, unknown>;
   connect: (input: {
     gateway: { url: string; v1: string; key: string };
-    models: readonly { id: string }[];
+    models: readonly { id: string; native_endpoints?: readonly string[] }[];
     agent: { id: string; config: string };
   }) => Record<string, unknown>;
 }
@@ -49,7 +49,7 @@ describe("Magpie agent plugin manifest", () => {
     expect(typeof mod.connect).toBe("function");
   });
 
-  test("connect writes the gateway address, anon's key, and model ids", async () => {
+  test("connect writes the gateway address, anon's key, model ids, and derived protocols", async () => {
     const mod = await loadAgentModule();
 
     const written = mod.connect({
@@ -58,14 +58,23 @@ describe("Magpie agent plugin manifest", () => {
         v1: "http://127.0.0.1:3425/v1",
         key: "magpie-anon",
       },
-      models: [{ id: "openai/gpt-example" }, { id: "anthropic/claude-example" }],
+      models: [
+        { id: "openai/gpt-example", native_endpoints: ["/v1/chat/completions"] },
+        { id: "anthropic/claude-example", native_endpoints: ["/v1/messages"] },
+        { id: "google/gemini-example" },
+      ],
       agent: { id: "anon", config: "~/.config/anon/magpie.json" },
     });
 
     expect(written).toEqual({
       baseUrl: "http://127.0.0.1:3425/v1",
       apiKey: "magpie-anon",
-      models: ["openai/gpt-example", "anthropic/claude-example"],
+      models: [
+        { id: "openai/gpt-example", protocol: "openai-chat" },
+        { id: "anthropic/claude-example", protocol: "anthropic-messages" },
+        // No native_endpoints listed: Chat Completions is the fallback.
+        { id: "google/gemini-example", protocol: "openai-chat" },
+      ],
     });
 
     // What connect writes is exactly what anon's tolerant reader accepts.
@@ -73,8 +82,9 @@ describe("Magpie agent plugin manifest", () => {
     expect(config.baseUrl).toBe("http://127.0.0.1:3425/v1");
     expect(config.apiKey).toBe("magpie-anon");
     expect(config.models).toEqual([
-      { id: "openai/gpt-example" },
-      { id: "anthropic/claude-example" },
+      { id: "openai/gpt-example", protocol: "openai-chat" },
+      { id: "anthropic/claude-example", protocol: "anthropic-messages" },
+      { id: "google/gemini-example", protocol: "openai-chat" },
     ]);
   });
 });

@@ -34,12 +34,29 @@ export const agent = {
   format: "json",
 };
 
+// Protocol per model, derived from the gateway paths the model natively
+// speaks (`native_endpoints` in the catalog entry). The gateway
+// translates Chat Completions for any model, so that is the fallback
+// when a model lists no endpoints.
+function protocolFor(model) {
+  const endpoints = Array.isArray(model?.native_endpoints)
+    ? model.native_endpoints
+    : [];
+  const has = (needle) =>
+    endpoints.some((path) => typeof path === "string" && path.includes(needle));
+  if (has("/chat/completions")) return "openai-chat";
+  if (has("/responses")) return "openai-responses";
+  if (has("/messages")) return "anthropic-messages";
+  if (has("generateContent")) return "gemini";
+  return "openai-chat";
+}
+
 export function connect({ gateway, models }) {
   return {
     baseUrl: gateway?.v1 ?? gateway?.url ?? "",
     apiKey: gateway?.key ?? "",
     models: (models ?? [])
-      .map((model) => model?.id)
-      .filter((id) => typeof id === "string" && id.length > 0),
+      .filter((model) => typeof model?.id === "string" && model.id.length > 0)
+      .map((model) => ({ id: model.id, protocol: protocolFor(model) })),
   };
 }
