@@ -5,7 +5,7 @@ This file records the actual implementation state of super-anon. A plan elsewher
 ## Current state
 
 - The repository holds the agent conventions in [AGENTS.md](../AGENTS.md), the [architecture](design/architecture.md), the [decision records](decisions/), and this file.
-- No Bun project has been initialized yet: there is no `package.json`, `tsconfig.json`, source code, or test. No capability is implemented.
+- The Bun + TypeScript project is scaffolded (V1-01): strict `tsconfig.json`, `package.json` scripts for type checking and tests, the `anon` entry point in `src/main.ts`, the source layout of [0013](decisions/0013-source-layout.md), and the import-boundary test. No capability is implemented yet: the `serve` and CLI stubs throw explicit not-implemented errors naming their tasks (V1-15, V1-05).
 
 ## Versions and tasks
 
@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `blocked`, `done` (verified).
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| V1-01 | Scaffold the Bun + TypeScript project: strict `tsconfig.json`, `package.json` scripts for type checking and tests, the `anon` entry point, the source layout of [0013](decisions/0013-source-layout.md), and the import-boundary test | none | todo |
+| V1-01 | Scaffold the Bun + TypeScript project: strict `tsconfig.json`, `package.json` scripts for type checking and tests, the `anon` entry point, the source layout of [0013](decisions/0013-source-layout.md), and the import-boundary test | none | done |
 | V1-02 | Model access layer in `src/runtime/`: one interface with streaming, cancellation, and timeouts; protocol adapters for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini; model doubles for tests | V1-01 | todo |
 | V1-03 | Tool runtime: a tool registry with argument validation, and an MCP client so models can use MCP tools such as search and fetch | V1-01 | todo |
 | V1-04 | Router loop: the strong model calls tools and feeds results back until the task ends, with budgets and cancellation; the runtime implements the Session API in-process and publishes events | V1-02, V1-03, V1-13, V1-14 | todo |
@@ -59,4 +59,4 @@ V2-05 is not a v2 feature: it can happen whenever the plugin is stable, and is l
 
 Saved when the context window nears capacity or a session is handed off, newest first: commits made, verifications in flight, decisions awaiting the user, and the locations of key files and evidence.
 
-_None yet._
+- 2026-12-11: V1-01 scaffold done. Verified with `bun run check` (`tsc --noEmit` clean; `bun test` 11 pass across `test/import-boundaries.test.ts` and `test/main.test.ts`) and manual entry runs (`--help` exits 0; `serve` and other commands exit 1 with not-implemented errors naming V1-15 and V1-05). Key files: `package.json`, `tsconfig.json`, `src/main.ts`, `test/import-boundaries.test.ts`. Next: V1-02, V1-03, V1-07, V1-13, V1-14 can proceed in parallel.
