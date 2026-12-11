@@ -1,14 +1,37 @@
-import type { RouterDecision } from "../../protocol/index.ts";
+import type {
+  ModelSelection,
+  RouterDecision,
+  WorkerFailure,
+  WorkerRef,
+  WorkerReport,
+} from "../../protocol/index.ts";
 import type { DiscoveredInstruction } from "../../prompts/index.ts";
 import type { ModelClient, ModelEndpoint } from "../model-access/index.ts";
 import type { ToolRegistry } from "../tools/index.ts";
 import type { MemoryHooks } from "./memory-hooks.ts";
 
-/** Events the Router loop publishes while a run is in progress. */
+/**
+ * Events published while a run is in progress: Router output and
+ * decisions, model selections, and Worker lifecycle/output (V1-11).
+ * Payload shapes mirror the protocol events in `src/protocol/`.
+ */
 export type RouterEventInput =
   | { type: "assistant.delta"; text: string }
   | { type: "assistant.completed"; text: string; finishReason?: string }
-  | { type: "router.decision"; decision: RouterDecision };
+  | { type: "router.decision"; decision: RouterDecision }
+  | { type: "model.selection"; selection: ModelSelection }
+  | { type: "worker.queued"; workItemId: string; worker: WorkerRef; modelId?: string }
+  | {
+      type: "worker.started";
+      workItemId: string;
+      worker: WorkerRef;
+      modelId?: string;
+      startedAt: string;
+    }
+  | { type: "worker.output"; workItemId: string; text: string }
+  | { type: "worker.completed"; workItemId: string; report: WorkerReport }
+  | { type: "worker.failed"; workItemId: string; failure: WorkerFailure }
+  | { type: "worker.timed_out"; workItemId: string; failure: WorkerFailure };
 
 /** Receives Router events; the Session service binds one per session. */
 export interface RouterEventSink {

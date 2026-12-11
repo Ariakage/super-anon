@@ -5,7 +5,6 @@ import type {
   GetSessionStateResponse,
   ListSessionsResponse,
   ProtocolEvent,
-  RouterDecision,
   SendMessageRequest,
   SendMessageResponse,
   Session,
@@ -52,13 +51,13 @@ interface StoredSession {
   nextSequence: number;
   busy: boolean;
   controller: AbortController | null;
+  /** Work item ids between their queued/started and terminal events, in insertion order. */
+  activeWorkItemIds: Set<string>;
 }
 
 type PublishPayload =
   | { type: "session.created"; title?: string }
-  | { type: "assistant.delta"; text: string }
-  | { type: "assistant.completed"; text: string; finishReason?: string }
-  | { type: "router.decision"; decision: RouterDecision };
+  | RouterEventInput;
 
 /**
  * The in-process Session API (0011): sessions, one active run at a
@@ -99,6 +98,7 @@ export class SessionService {
       nextSequence: 0,
       busy: false,
       controller: null,
+      activeWorkItemIds: new Set<string>(),
     };
     this.#sessions.set(session.id, record);
     this.#publish(
@@ -174,7 +174,7 @@ export class SessionService {
     return {
       session: { ...record.session },
       busy: record.busy,
-      activeWorkItemIds: [],
+      activeWorkItemIds: [...record.activeWorkItemIds],
     };
   }
 
@@ -217,6 +217,22 @@ export class SessionService {
     };
     record.nextSequence += 1;
 
+    // Track active work items for getSessionState: queued/started add
+    // the id, terminal events remove it. Set order is insertion order.
+    switch (payload.type) {
+      case "worker.queued":
+      case "worker.started":
+        record.activeWorkItemIds.add(payload.workItemId);
+        break;
+      case "worker.completed":
+      case "worker.failed":
+      case "worker.timed_out":
+        record.activeWorkItemIds.delete(payload.workItemId);
+        break;
+      default:
+        break;
+    }
+
     let event: ProtocolEvent;
     switch (payload.type) {
       case "session.created":
@@ -241,6 +257,60 @@ export class SessionService {
         break;
       case "router.decision":
         event = { ...envelope, type: "router.decision", decision: payload.decision };
+        break;
+      case "model.selection":
+        event = { ...envelope, type: "model.selection", selection: payload.selection };
+        break;
+      case "worker.queued":
+        event = {
+          ...envelope,
+          type: "worker.queued",
+          workItemId: payload.workItemId,
+          worker: payload.worker,
+          ...(payload.modelId !== undefined ? { modelId: payload.modelId } : {}),
+        };
+        break;
+      case "worker.started":
+        event = {
+          ...envelope,
+          type: "worker.started",
+          workItemId: payload.workItemId,
+          worker: payload.worker,
+          ...(payload.modelId !== undefined ? { modelId: payload.modelId } : {}),
+          startedAt: payload.startedAt,
+        };
+        break;
+      case "worker.output":
+        event = {
+          ...envelope,
+          type: "worker.output",
+          workItemId: payload.workItemId,
+          text: payload.text,
+        };
+        break;
+      case "worker.completed":
+        event = {
+          ...envelope,
+          type: "worker.completed",
+          workItemId: payload.workItemId,
+          report: payload.report,
+        };
+        break;
+      case "worker.failed":
+        event = {
+          ...envelope,
+          type: "worker.failed",
+          workItemId: payload.workItemId,
+          failure: payload.failure,
+        };
+        break;
+      case "worker.timed_out":
+        event = {
+          ...envelope,
+          type: "worker.timed_out",
+          workItemId: payload.workItemId,
+          failure: payload.failure,
+        };
         break;
     }
 
