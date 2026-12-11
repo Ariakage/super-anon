@@ -8,23 +8,33 @@ import {
   createModelSelectorPicker,
   createNativeWorkerRunner,
   DEFAULT_WORKER_LIMITS,
+  defaultAnonSettingsPath,
   listReachableModels,
+  loadAnonSettings,
   loadMagpieConfig,
   loadModelRegistry,
   loadProviderConfig,
+  modelRegistryPath,
   MODEL_SELECTOR_TOOL,
   openMemoryStore,
+  parseAnonSettings,
+  parseModelRegistry,
   rankModels,
   reachableModelIdsFromSources,
   RouterLoop,
+  saveAnonSettings,
+  saveModelRegistry,
   ToolRegistry,
   WorkerDispatcher,
+  type AnonSettings,
   type MagpieConfig,
   type MemoryHooks,
   type MemoryStore,
   type ModelClient,
   type ModelEndpoint,
+  type ModelEntry,
   type ModelRegistry,
+  type ReasoningEffort,
   type ProviderConfig,
   type RankingFilters,
   type RouterRunResult,
@@ -48,6 +58,12 @@ export interface CompositionDeps {
   magpieConfig?: MagpieConfig | null;
   modelRegistry?: ModelRegistry;
   routerModelId?: string;
+  /** Static settings fallback when no settingsPath is given. */
+  settings?: AnonSettings;
+  /** When set, settings are reloaded from this file at the start of every run. */
+  settingsPath?: string;
+  /** When set, the model registry is reloaded from this file at the start of every run. */
+  registryPath?: string;
   /** Explicit endpoint override for the Router model (tests, embeddings). */
   routerEndpoint?: ModelEndpoint;
   /** Worker runner override (tests); defaults to the native runner. */
@@ -117,12 +133,6 @@ export function createComposedSessionRunner(
     }
     return endpoint;
   };
-  const candidates = (): ReturnType<typeof buildCandidates> =>
-    buildCandidates(
-      reachableModelIdsFromSources({ providerConfig, magpieConfig }),
-      modelRegistry,
-    );
-  const picker = createModelSelectorPicker({ candidates });
   const memoryHooks =
     deps.memoryHooks ??
     (deps.memoryStore !== undefined
@@ -130,10 +140,38 @@ export function createComposedSessionRunner(
       : undefined);
 
   return async (input) => {
-    const routerModelId = deps.routerModelId?.trim();
+    // Hot reload: settings and the model registry are re-read per run
+    // when paths are configured, so admin-API/TUI edits apply to the
+    // next run without a restart.
+    let settings: AnonSettings = deps.settings ?? {};
+    let registryNow: ModelRegistry = modelRegistry;
+    try {
+      if (deps.settingsPath !== undefined) {
+        settings = await loadAnonSettings({ path: deps.settingsPath });
+      }
+      if (deps.registryPath !== undefined) {
+        registryNow = await loadModelRegistry({ path: deps.registryPath });
+      }
+    } catch (error) {
+      return failedResult(
+        `failed to load settings/model registry: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const resolveEffort = (modelId: string): ReasoningEffort | undefined =>
+      settings.modelEfforts?.[modelId] ??
+      registryNow.models.find((m) => m.id === modelId)?.effort ??
+      settings.defaultEffort;
+    const candidates = (): ReturnType<typeof buildCandidates> =>
+      buildCandidates(
+        reachableModelIdsFromSources({ providerConfig, magpieConfig }),
+        registryNow,
+      );
+    const picker = createModelSelectorPicker({ candidates });
+
+    const routerModelId = settings.routerModel?.trim() || deps.routerModelId?.trim();
     if (routerModelId === undefined || routerModelId === "") {
       return failedResult(
-        "router model is not configured: set ANON_ROUTER_MODEL to a reachable model id",
+        "router model is not configured: set routerModel in settings or ANON_ROUTER_MODEL to a reachable model id",
       );
     }
     let routerEndpoint: ModelEndpoint;
@@ -150,6 +188,7 @@ export function createComposedSessionRunner(
       createNativeWorkerRunner({
         modelClient,
         resolveEndpoint,
+        resolveEffort,
         toolRegistry: new ToolRegistry(),
         maxTurns: limits.maxTurnsPerWorker,
         timeoutMs: limits.timeoutPerWorkerMs,
@@ -203,12 +242,14 @@ export function createComposedSessionRunner(
       );
     });
 
+    const routerEffort = resolveEffort(routerModelId);
     const loop = new RouterLoop({
       modelClient,
       endpoint: routerEndpoint,
       model: routerModelId,
       toolRegistry,
       sink: input.sink,
+      ...(routerEffort !== undefined ? { effort: routerEffort } : {}),
       ...(memoryHooks !== undefined ? { memoryHooks } : {}),
       ...(deps.now !== undefined ? { now: deps.now } : {}),
     });
@@ -237,11 +278,14 @@ export async function loadCompositionFromDisk(options?: {
       `failed to open memory store: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  const resolvedHome = home ?? homedir();
   return {
     providerConfig,
     magpieConfig,
     modelRegistry,
     memoryStore,
+    settingsPath: defaultAnonSettingsPath(env, resolvedHome),
+    registryPath: modelRegistryPath(env, resolvedHome),
     ...(routerModelId !== undefined ? { routerModelId } : {}),
   };
 }
@@ -249,4 +293,88 @@ export async function loadCompositionFromDisk(options?: {
 /** The runner `anon serve` uses when no composition is injected. */
 export async function createDefaultSessionRunner(): Promise<SessionRunner> {
   return createComposedSessionRunner(await loadCompositionFromDisk());
+}
+
+/**
+ * Management-plane operations behind the `/admin` routes (0012
+ * contract extension): settings + model-registry read/write. Saves
+ * are validated and atomic; the composed runner re-reads both files
+ * per run, so writes apply to the next run without a restart.
+ */
+export interface ModelAdminApi {
+  getSettings(): Promise<{ settings: AnonSettings; path: string }>;
+  saveSettings(input: unknown): Promise<AnonSettings>;
+  listModels(): Promise<{
+    models: readonly ModelEntry[];
+    reachableModelIds: readonly string[];
+    path: string;
+  }>;
+  upsertModel(entry: unknown): Promise<ModelEntry>;
+  deleteModel(id: string): Promise<boolean>;
+}
+
+export function createModelAdmin(deps: CompositionDeps & {
+  settingsPath: string;
+  registryPath: string;
+}): ModelAdminApi {
+  const providerConfig = deps.providerConfig ?? { endpoints: [] };
+  const magpieConfig = deps.magpieConfig ?? null;
+  return {
+    async getSettings() {
+      return {
+        settings: await loadAnonSettings({ path: deps.settingsPath }),
+        path: deps.settingsPath,
+      };
+    },
+    async saveSettings(input: unknown) {
+      return saveAnonSettings(deps.settingsPath, parseAnonSettings(input));
+    },
+    async listModels() {
+      const registry = await loadModelRegistry({ path: deps.registryPath });
+      return {
+        models: registry.models,
+        reachableModelIds: reachableModelIdsFromSources({
+          providerConfig,
+          magpieConfig,
+        }),
+        path: deps.registryPath,
+      };
+    },
+    async upsertModel(entry: unknown) {
+      const parsed = parseModelRegistry({ models: [entry] });
+      const model = parsed.models[0];
+      if (model === undefined) {
+        throw new Error("model entry is required");
+      }
+      const current = await loadModelRegistry({ path: deps.registryPath });
+      const models = current.models.filter((m) => m.id !== model.id);
+      models.push(model);
+      const saved = await saveModelRegistry(deps.registryPath, { models });
+      const found = saved.models.find((m) => m.id === model.id);
+      return found ?? model;
+    },
+    async deleteModel(id: string) {
+      const current = await loadModelRegistry({ path: deps.registryPath });
+      const models = current.models.filter((m) => m.id !== id);
+      if (models.length === current.models.length) {
+        return false;
+      }
+      await saveModelRegistry(deps.registryPath, { models });
+      return true;
+    },
+  };
+}
+
+/** Default composition plus its admin API, for `anon serve`. */
+export async function createDefaultComposition(): Promise<{
+  runner: SessionRunner;
+  admin: ModelAdminApi;
+}> {
+  const deps = await loadCompositionFromDisk();
+  const settingsPath = deps.settingsPath ?? defaultAnonSettingsPath();
+  const registryPath = deps.registryPath ?? modelRegistryPath(process.env, homedir());
+  return {
+    runner: createComposedSessionRunner(deps),
+    admin: createModelAdmin({ ...deps, settingsPath, registryPath }),
+  };
 }

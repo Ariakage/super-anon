@@ -1,3 +1,4 @@
+export type { AnonSettings, ReasoningEffort } from "../../protocol/index.ts";
 export {
   AnonSettingsError,
   defaultAnonSettingsPath,

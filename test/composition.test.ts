@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createFakeModelClient,
   openMemoryStore,
@@ -291,6 +294,61 @@ describe("createComposedSessionRunner", () => {
       expect(seenToolContents[0]).toContain("Aurora launch moved to Friday");
     } finally {
       store.close();
+    }
+  });
+
+  test("settings and registry reload per run: router model and effort hot-swap", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "anon-hot-"));
+    try {
+      const settingsPath = join(dir, "settings.json");
+      const registryPath = join(dir, "models.json");
+      await writeFile(
+        settingsPath,
+        JSON.stringify({ routerModel: "worker-model", defaultEffort: "low" }),
+        "utf8",
+      );
+      await writeFile(
+        registryPath,
+        JSON.stringify({
+          models: [{ id: "worker-model", effort: "medium" }, { id: "cheap-model" }],
+        }),
+        "utf8",
+      );
+      const seen: { model: string; effort: string | undefined }[] = [];
+      const modelClient = createFakeModelClient((_endpoint, request) => {
+        seen.push({ model: request.model, effort: request.effort });
+        return [
+          { type: "text_delta", text: "ok" },
+          { type: "done", finishReason: "stop" },
+        ] satisfies ModelEvent[];
+      });
+      const runner = createComposedSessionRunner({
+        modelClient,
+        providerConfig,
+        settingsPath,
+        registryPath,
+      });
+      const sink = { publish: () => {} };
+      const first = await runner({ sessionId: "s1", userText: "hi", sink });
+      expect(first.status).toBe("completed");
+      // Registry entry effort (medium) beats the settings default (low).
+      expect(seen[0]).toEqual({ model: "worker-model", effort: "medium" });
+
+      await writeFile(
+        settingsPath,
+        JSON.stringify({
+          routerModel: "cheap-model",
+          defaultEffort: "medium",
+          modelEfforts: { "cheap-model": "xhigh" },
+        }),
+        "utf8",
+      );
+      const second = await runner({ sessionId: "s1", userText: "again", sink });
+      expect(second.status).toBe("completed");
+      // Per-model settings override beats the default.
+      expect(seen[1]).toEqual({ model: "cheap-model", effort: "xhigh" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

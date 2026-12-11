@@ -4,7 +4,10 @@ import { dirname, join } from "node:path";
 import type { ProtocolEvent } from "../protocol/index.ts";
 import { SessionService } from "../runtime/router/session-service.ts";
 import type { SessionRunner } from "../runtime/router/types.ts";
-import { createDefaultSessionRunner } from "./composition.ts";
+import {
+  createDefaultComposition,
+  type ModelAdminApi,
+} from "./composition.ts";
 import { loadWebUiAssets, type WebUiAssets } from "./webui.ts";
 import {
   ServerAlreadyRunningError,
@@ -27,6 +30,8 @@ export interface ServeOptions {
   token?: string;
   service?: SessionService;
   runner?: SessionRunner;
+  /** Model/settings admin API override; defaults to the composed admin when neither service nor runner is injected. */
+  admin?: ModelAdminApi;
   /** WebUI assets override; `false` disables page serving; default loads+bundles src/web. */
   webUi?: WebUiAssets | false;
   stateFilePath?: string;
@@ -210,11 +215,17 @@ export async function startSessionServer(
     }
   };
 
-  const service =
-    options.service ??
-    new SessionService({
-      runner: options.runner ?? (await createDefaultSessionRunner()),
-    });
+  let service: SessionService;
+  let admin = options.admin;
+  if (options.service !== undefined) {
+    service = options.service;
+  } else if (options.runner !== undefined) {
+    service = new SessionService({ runner: options.runner });
+  } else {
+    const composed = await createDefaultComposition();
+    service = new SessionService({ runner: composed.runner });
+    admin ??= composed.admin;
+  }
 
   const stateFilePath = options.stateFilePath ?? defaultStateFilePath();
   if (typeof stateFilePath !== "string" || stateFilePath.length === 0) {
@@ -246,6 +257,7 @@ export async function startSessionServer(
     token,
     logger,
     ...(webUi !== undefined ? { webUi } : {}),
+    ...(admin !== undefined ? { admin } : {}),
   });
   const subscriptions = new WeakMap<object, () => void>();
 

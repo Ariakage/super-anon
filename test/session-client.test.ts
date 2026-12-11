@@ -466,4 +466,46 @@ describe("SessionClient subscribeEvents", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  test("admin methods map to routes with bodies", async () => {
+    const { client, calls } = makeClient((call) => {
+      if (call.url.endsWith("/admin/settings")) {
+        return call.init.method === "PUT"
+          ? jsonResponse({ settings: { routerModel: "m1" } })
+          : jsonResponse({ settings: { routerModel: "m1" }, path: "/x/settings.json" });
+      }
+      if (call.url === `${BASE_URL}/admin/models`) {
+        return jsonResponse({ models: [], reachableModelIds: ["m1"], path: "/x/models.json" });
+      }
+      if (call.url.endsWith("/admin/models/m1")) {
+        return call.init.method === "DELETE"
+          ? jsonResponse({ deleted: true })
+          : jsonResponse({ id: "m1", tags: ["fast"] });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    expect(await client.getSettings()).toEqual({
+      settings: { routerModel: "m1" },
+      path: "/x/settings.json",
+    });
+    expect(await client.saveSettings({ routerModel: "m1" })).toEqual({
+      settings: { routerModel: "m1" },
+    });
+    expect((await client.listModels()).reachableModelIds).toEqual(["m1"]);
+    expect(await client.upsertModel({ id: "m1", tags: ["fast"] })).toEqual({
+      id: "m1",
+      tags: ["fast"],
+    });
+    expect(await client.deleteModel("m1")).toEqual({ deleted: true });
+
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      `GET ${BASE_URL}/admin/settings`,
+      `PUT ${BASE_URL}/admin/settings`,
+      `GET ${BASE_URL}/admin/models`,
+      `PUT ${BASE_URL}/admin/models/m1`,
+      `DELETE ${BASE_URL}/admin/models/m1`,
+    ]);
+    expect(calls[1]?.init.body).toBe(JSON.stringify({ routerModel: "m1" }));
+  });
 });

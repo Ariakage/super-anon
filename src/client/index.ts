@@ -1,10 +1,12 @@
 import { isProtocolEvent } from "../protocol/index.ts";
 import type {
+  AnonSettings,
   CancelSessionResponse,
   CreateSessionRequest,
   CreateSessionResponse,
   GetSessionStateResponse,
   ListSessionsResponse,
+  ModelEntry,
   ProtocolError,
   ProtocolEvent,
   SendMessageRequest,
@@ -24,6 +26,11 @@ import type {
  * - `POST   /sessions/:id/messages`        body SendMessageRequest    -> SendMessageResponse
  * - `POST   /sessions/:id/cancel`          (no body)                 -> CancelSessionResponse
  * - `GET    /sessions/:id`                                         -> GetSessionStateResponse
+ * - `GET    /admin/settings`                                       -> `{ settings, path }`
+ * - `PUT    /admin/settings`                body AnonSettings      -> `{ settings }`
+ * - `GET    /admin/models`                                         -> `{ models, reachableModelIds, path }`
+ * - `PUT    /admin/models/:id`              body ModelEntry        -> ModelEntry
+ * - `DELETE /admin/models/:id`                                     -> `{ deleted }`
  * - `WS     /sessions/:id/events?token=<token>` (token URL-encoded) streams
  *   ProtocolEvent JSON messages; the base URL scheme maps http->ws,
  *   https->wss (ws/wss bases are kept as-is).
@@ -263,6 +270,42 @@ export class SessionClient {
       `/sessions/${encodeSessionId(sessionId)}`,
       { method: "GET" },
     );
+  }
+
+  /** Current user settings (Router model, efforts) and where they live. */
+  async getSettings(): Promise<{ settings: AnonSettings; path: string }> {
+    return this.#request("/admin/settings", { method: "GET" });
+  }
+
+  /** Replace user settings (validated server-side); applies to the next run. */
+  async saveSettings(
+    settings: AnonSettings,
+  ): Promise<{ settings: AnonSettings }> {
+    return this.#request("/admin/settings", { method: "PUT", body: settings });
+  }
+
+  /** Model registry entries plus the reachable model ids from live configs. */
+  async listModels(): Promise<{
+    models: readonly ModelEntry[];
+    reachableModelIds: readonly string[];
+    path: string;
+  }> {
+    return this.#request("/admin/models", { method: "GET" });
+  }
+
+  /** Create or replace one registry entry by model id. */
+  async upsertModel(entry: ModelEntry): Promise<ModelEntry> {
+    return this.#request<ModelEntry>(
+      `/admin/models/${encodeURIComponent(entry.id)}`,
+      { method: "PUT", body: entry },
+    );
+  }
+
+  /** Remove one registry entry by model id. */
+  async deleteModel(id: string): Promise<{ deleted: boolean }> {
+    return this.#request(`/admin/models/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   }
 
   /**

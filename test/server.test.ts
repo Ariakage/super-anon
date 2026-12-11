@@ -26,8 +26,10 @@ import {
   tokenMatches,
 } from "../src/server/index.ts";
 import type {
+  ModelAdminApi,
   RunningServer,
 } from "../src/server/index.ts";
+import { AnonSettingsError } from "../src/runtime/settings/index.ts";
 
 const TOKEN = "test-token-SECRETVALUE";
 const BASE = "http://127.0.0.1:12345";
@@ -976,5 +978,124 @@ describe("runServe", () => {
     expect(result).toBe(fakeServer);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ port: 4321 });
+  });
+});
+
+describe("model admin routes", () => {
+  function makeAdminHandler() {
+    const service = new SessionService({
+      runner: async () => ({ status: "completed", text: "hi", turns: 1, toolCalls: 0 }),
+    });
+    let settings: Record<string, unknown> = { routerModel: "m1" };
+    let models: Record<string, unknown>[] = [{ id: "m1", tags: ["fast"] }];
+    const admin: ModelAdminApi = {
+      getSettings: async () => ({ settings: settings as never, path: "/x/settings.json" }),
+      saveSettings: async (input) => {
+        const candidate = input as { defaultEffort?: unknown };
+        if (candidate.defaultEffort !== undefined && candidate.defaultEffort !== "high") {
+          throw new AnonSettingsError(["defaultEffort must be one of: low, medium, high, xhigh, max"]);
+        }
+        settings = input as Record<string, unknown>;
+        return settings as never;
+      },
+      listModels: async () => ({
+        models: models as never,
+        reachableModelIds: ["m1"],
+        path: "/x/models.json",
+      }),
+      upsertModel: async (entry) => {
+        const model = entry as { id: string };
+        models = [...models.filter((m) => m.id !== model.id), model as never];
+        return model as never;
+      },
+      deleteModel: async (id) => {
+        const before = models.length;
+        models = models.filter((m) => m.id !== id);
+        return models.length < before;
+      },
+    };
+    const handler = createSessionRequestHandler({
+      service,
+      token: TOKEN,
+      logger: () => {},
+      admin,
+    });
+    return { handler };
+  }
+
+  const authed = (path: string, init?: RequestInit): Request =>
+    new Request(`${BASE}${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${TOKEN}`, ...(init?.headers ?? {}) },
+    });
+
+  test("settings get/put round-trip and invalid effort is 400 invalid_request", async () => {
+    const { handler } = makeAdminHandler();
+    const got = await handler(authed("/admin/settings"));
+    expect(got?.status).toBe(200);
+    expect(await got?.json()).toEqual({ settings: { routerModel: "m1" }, path: "/x/settings.json" });
+
+    const put = await handler(
+      authed("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ routerModel: "m2", defaultEffort: "high" }),
+      }),
+    );
+    expect(put?.status).toBe(200);
+    expect(await put?.json()).toEqual({
+      settings: { routerModel: "m2", defaultEffort: "high" },
+    });
+
+    const bad = await handler(
+      authed("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ defaultEffort: "turbo" }),
+      }),
+    );
+    expect(bad?.status).toBe(400);
+    const badBody = (await bad?.json()) as { error: { code: string } };
+    expect(badBody.error.code).toBe("invalid_request");
+
+    const unauth = await handler(new Request(`${BASE}/admin/settings`));
+    expect(unauth?.status).toBe(401);
+  });
+
+  test("models list/upsert/delete with id mismatch 400", async () => {
+    const { handler } = makeAdminHandler();
+    const list = await handler(authed("/admin/models"));
+    expect(list?.status).toBe(200);
+    const listBody = (await list?.json()) as { reachableModelIds: string[] };
+    expect(listBody.reachableModelIds).toEqual(["m1"]);
+
+    const upsert = await handler(
+      authed("/admin/models/m2", {
+        method: "PUT",
+        body: JSON.stringify({ id: "m2", tags: ["cheap"], effort: "low" }),
+      }),
+    );
+    expect(upsert?.status).toBe(200);
+    expect(await upsert?.json()).toEqual({ id: "m2", tags: ["cheap"], effort: "low" });
+
+    const mismatch = await handler(
+      authed("/admin/models/m2", {
+        method: "PUT",
+        body: JSON.stringify({ id: "other" }),
+      }),
+    );
+    expect(mismatch?.status).toBe(400);
+
+    const del = await handler(authed("/admin/models/m2", { method: "DELETE" }));
+    expect(await del?.json()).toEqual({ deleted: true });
+    const delAgain = await handler(authed("/admin/models/m2", { method: "DELETE" }));
+    expect(await delAgain?.json()).toEqual({ deleted: false });
+  });
+
+  test("admin routes 404 when no admin is configured", async () => {
+    const service = new SessionService({
+      runner: async () => ({ status: "completed", text: "hi", turns: 1, toolCalls: 0 }),
+    });
+    const handler = createSessionRequestHandler({ service, token: TOKEN, logger: () => {} });
+    const res = await handler(authed("/admin/settings"));
+    expect(res?.status).toBe(404);
   });
 });

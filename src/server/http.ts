@@ -1,4 +1,7 @@
 import type { ProtocolError } from "../protocol/index.ts";
+import { ModelRegistryError } from "../runtime/model-registry/index.ts";
+import { AnonSettingsError } from "../runtime/settings/index.ts";
+import type { ModelAdminApi } from "./composition.ts";
 import { renderWebUiHtml, type WebUiAssets } from "./webui.ts";
 import {
   SessionBusyError,
@@ -52,6 +55,8 @@ export interface SessionRequestHandlerDeps {
   logger?: (line: string) => void;
   /** WebUI page/bundle assets; when absent the page routes 404. */
   webUi?: WebUiAssets;
+  /** Model/settings admin API; when absent the admin routes 404. */
+  admin?: ModelAdminApi;
 }
 
 export type SessionRequestHandler = (
@@ -118,6 +123,10 @@ export function toProtocolError(error: unknown): ProtocolErrorMapping {
   }
   if (error instanceof HttpRequestError) {
     return { status: error.status, code: error.code, message: error.message };
+  }
+  if (error instanceof AnonSettingsError || error instanceof ModelRegistryError) {
+    // Validation issues name fields only — never values/secrets.
+    return { status: 400, code: "invalid_request", message: error.message };
   }
   // Never leak internal messages (or anything that might embed secrets).
   return { status: 500, code: "internal", message: "internal error" };
@@ -271,6 +280,9 @@ type RouteKind =
   | "webui-page"
   | "webui-bundle"
   | "favicon"
+  | "admin-settings"
+  | "admin-models"
+  | "admin-model"
   | "unknown";
 
 interface ParsedRoute {
@@ -314,6 +326,21 @@ function parseRoute(pathname: string): ParsedRoute {
   }
   if (segments.length === 1 && first === "sessions") {
     return { kind: "sessions" };
+  }
+  if (segments.length === 2 && first === "admin" && second === "settings") {
+    return { kind: "admin-settings" };
+  }
+  if (segments.length === 2 && first === "admin" && second === "models") {
+    return { kind: "admin-models" };
+  }
+  if (
+    segments.length === 3 &&
+    first === "admin" &&
+    second === "models" &&
+    third !== undefined &&
+    third.length > 0
+  ) {
+    return { kind: "admin-model", sessionId: third };
   }
   if (segments.length === 2 && first === "sessions" && second !== undefined && second.length > 0) {
     return { kind: "session", sessionId: second };
@@ -397,7 +424,7 @@ export function createSessionRequestHandler(
   ) {
     throw new TypeError("createSessionRequestHandler requires a SessionService");
   }
-  const { service, token, webUi } = deps;
+  const { service, token, webUi, admin } = deps;
   const logger: (line: string) => void =
     deps.logger ?? ((line: string): void => console.log(line));
 
@@ -549,6 +576,66 @@ export function createSessionRequestHandler(
           }
           response = undefined;
           status = 101;
+          break;
+        }
+        case "admin-settings": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          if (method === "GET") {
+            response = jsonResponse(await admin.getSettings());
+            status = 200;
+          } else if (method === "PUT") {
+            const body = await readJsonObjectBody(request, { allowEmpty: false });
+            response = jsonResponse({ settings: await admin.saveSettings(body) });
+            status = 200;
+          } else {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          break;
+        }
+        case "admin-models": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          if (method !== "GET") {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
+          response = jsonResponse(await admin.listModels());
+          status = 200;
+          break;
+        }
+        case "admin-model": {
+          if (admin === undefined) {
+            throw new HttpRequestError(404, "not_found", "model admin is not available");
+          }
+          const modelId = requiredSessionId(route);
+          if (method === "PUT") {
+            const body = await readJsonObjectBody(request, { allowEmpty: false });
+            const bodyId: unknown = body["id"];
+            if (bodyId !== undefined && bodyId !== modelId) {
+              throw badRequest("model id in body does not match the path");
+            }
+            response = jsonResponse(await admin.upsertModel({ ...body, id: modelId }));
+            status = 200;
+          } else if (method === "DELETE") {
+            response = jsonResponse({ deleted: await admin.deleteModel(modelId) });
+            status = 200;
+          } else {
+            throw new HttpRequestError(
+              405,
+              "method_not_allowed",
+              `method ${method} is not allowed for this route`,
+            );
+          }
           break;
         }
         case "favicon": {

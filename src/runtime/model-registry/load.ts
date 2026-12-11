@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ModelRegistry } from "./types.ts";
 import { ModelRegistryError, parseModelRegistry } from "./validate.ts";
 
@@ -76,4 +76,25 @@ export async function loadModelRegistry(
   }
 
   return parseModelRegistry(parsed);
+}
+
+/**
+ * Validate then atomically write the registry (tmp file + rename in the
+ * same directory). The registry holds no secrets; mode 0644 is forced
+ * for consistency with other anon config writes.
+ */
+export async function saveModelRegistry(
+  path: string,
+  registry: ModelRegistry,
+): Promise<ModelRegistry> {
+  const validated = parseModelRegistry(registry);
+  await mkdir(dirname(path), { recursive: true });
+  const temporary = `${path}.tmp-${process.pid}`;
+  await writeFile(temporary, `${JSON.stringify(validated, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o644,
+  });
+  await rename(temporary, path);
+  await chmod(path, 0o644);
+  return validated;
 }
