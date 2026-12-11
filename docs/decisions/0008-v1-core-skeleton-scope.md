@@ -13,6 +13,7 @@ The architecture spans two surfaces, a Router with two kinds of Workers, two mod
   - the Router, the strong model's main loop ([0005](0005-router-and-workers.md));
   - the model-selection MCP ([0004](0004-model-selection-mcp.md));
   - concurrent, independent Workers: native sub-agents and third-party harnesses over ACP ([0002](0002-delegate-over-acp.md)), each with an isolated work item, reporting back to the Router;
+  - Worker guardrails: limits on concurrency, turns, and time, partial-failure handling, and live status in the CLI ([0010](0010-worker-guardrails.md));
   - both model backends: Magpie in connect-only mode ([0003](0003-connect-to-magpie-as-an-agent.md)) and direct provider endpoints ([0009](0009-model-access-magpie-first.md)).
 - **v1 also defines, without implementing, the interfaces v2 builds on**: work item state, channel input and output, and memory hooks.
 - **v2, the full Super Agent**:

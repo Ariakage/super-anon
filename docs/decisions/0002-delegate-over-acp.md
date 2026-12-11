@@ -18,6 +18,7 @@ As a Super Agent, anon hands work to third-party agent harnesses. A shared proto
 ## Consequences
 
 - anon starts and owns each harness process, including its start, cancellation, timeout, and cleanup.
+- An abnormal exit of a harness process ends that Worker with a failure report to the Router; it does not stop the main loop ([0010](0010-worker-guardrails.md)).
 - When a harness asks for permission, anon decides under its own permission rules and never grants more than it holds.
 - Harness output is untrusted input and is validated before use.
 - The SDK is a runtime dependency; it keeps the protocol implementation in step with the specification.

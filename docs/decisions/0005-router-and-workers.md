@@ -24,12 +24,10 @@ In the architecture sketch, a strong model, triggered for example by an @-mentio
 ## Consequences
 
 - Both Worker kinds sit behind one contract for start, cancellation, timeout, and result reporting.
-- Concurrency needs limits: how many Workers run at once, and the budget each may spend.
-- A failed or cancelled Worker reports that to the Router instead of disappearing, and the Router decides what to do next.
+- Limits on concurrency, turns, and time, partial-failure handling, and live status in the CLI follow [0010](0010-worker-guardrails.md).
 - When a task comes from a chat channel in v2, the Router's answer goes back to that channel ([0006](0006-cli-and-chat-service-surfaces.md)).
 
 ## Open questions
 
-- Default limits on concurrent Workers and on each Worker's budget.
 - How the Router splits work, and how it checks and merges Worker reports.
 - What a work item records, beyond the task and its isolated context.

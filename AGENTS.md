@@ -82,6 +82,8 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 
 - Keep model access (protocol adapters, the Magpie gateway, and direct provider endpoints), the Router loop, tool execution, model selection, Workers and their work items, ACP delegation, chat channels, and memory behind clear boundaries. Settle the concrete modules and TypeScript types during implementation, and record them in the design docs.
 - Workers run with isolated work items and report only to the Router. They never reply to the user directly, and in v1 they do not talk to each other.
+- Worker limits are on by default: a maximum number of concurrent Workers, and a maximum number of turns and a timeout per Worker. A Worker that fails, times out, or hits its turn limit ends with a failure report to the Router. It never stops the main loop, and anon does not retry on its own.
+- While Workers run, the CLI shows each Worker's model, state, and elapsed time live, so long-running work never leaves the user without output.
 - The interfaces reserved for v2 (work item state, channel input and output, memory hooks) stay interfaces in v1; build no v2 behavior behind them.
 - Treat ACP harnesses as untrusted, failure-prone processes. Validate everything they return, and give every process anon starts an explicit lifecycle (start, cancellation, timeout, and cleanup) so that no process is left orphaned.
 - Chat messages and online lookup results (such as benchmark scores found on the web) are untrusted input. Anyone in a group chat can @-mention the bot, so a chat request never gets more than anon's permission rules allow.
@@ -106,7 +108,7 @@ When starting an implementation task, read [docs/progress.md](docs/progress.md) 
 
 - Run common development tasks through `package.json` scripts (`bun run <script>`), and check that a command applies to the current repository before running it.
 - Bun runs TypeScript without type checking, so a passing `bun test` does not prove the code type-checks; run `tsc --noEmit` as a separate step.
-- Write automated tests with `bun test`. Add tests for meaningful behavior boundaries (loop termination, tool calls, Worker dispatch and reporting, model selection, failure propagation, and cancellation), and avoid tests that only restate the implementation.
+- Write automated tests with `bun test`. Add tests for meaningful behavior boundaries (loop termination, tool calls, Worker dispatch and reporting, Worker limits and partial failures, model selection, failure propagation, and cancellation), and avoid tests that only restate the implementation.
 - Automated tests use controllable model, tool, ACP agent, and Magpie gateway doubles by default; they do not depend on real APIs, a running Magpie, chat platforms, network access, paid quota, or installed harnesses. Checks against live endpoints must be triggered explicitly and are not part of the default offline suite.
 - Once the Bun project exists, run the applicable formatting, linting, type-checking, and test steps before committing.
 - When only docs change, check links, examples, and factual consistency; do not initialize the Bun project for that.
