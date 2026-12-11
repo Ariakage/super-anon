@@ -233,9 +233,15 @@ class FakeWs implements LarkWsHandle {
 
 class FakeRest implements LarkRestClient {
   readonly calls: { messageId: string; text: string }[] = [];
+  readonly chatCalls: { chatId: string; text: string }[] = [];
 
   replyMessage(messageId: string, text: string): Promise<void> {
     this.calls.push({ messageId, text });
+    return Promise.resolve();
+  }
+
+  createChatMessage(chatId: string, text: string): Promise<void> {
+    this.chatCalls.push({ chatId, text });
     return Promise.resolve();
   }
 }
@@ -392,21 +398,10 @@ describe("LarkAdapter", () => {
     expect(rest.calls).toEqual([{ messageId: "om_msg1", text: "reply text" }]);
   });
 
-  test("send without replyToId throws and never calls the REST client", async () => {
+  test("send without replyToId falls back to a standalone chat message", async () => {
     const { adapter, rest } = makeAdapter();
-    let caught: unknown;
-    try {
-      await adapter.send({ chatId: "oc_chat1" }, "nope");
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toBe(
-      "Lark send requires replyToId in this adapter",
-    );
-    await expect(adapter.send({ chatId: "oc_chat1" }, "x", {})).rejects.toThrow(
-      "Lark send requires replyToId in this adapter",
-    );
+    await adapter.send({ chatId: "oc_chat1" }, "proactive text");
+    expect(rest.chatCalls).toEqual([{ chatId: "oc_chat1", text: "proactive text" }]);
     expect(rest.calls).toEqual([]);
   });
 

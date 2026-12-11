@@ -207,7 +207,7 @@ export class ChannelRuntime {
       await this.#handleSlowPath(adapter, outbound, msg);
     } catch (error) {
       this.#logInbound(msg, `handling failed: ${errorDetail(error)}`);
-      await this.#reply(adapter, outbound, "(failed to process message)");
+      await this.#reply(adapter, outbound, "(failed to process message)", msg.messageId);
     }
   }
 
@@ -238,7 +238,7 @@ export class ChannelRuntime {
     const chatKey = chatKeyFor(msg);
     switch (command) {
       case "/help": {
-        await this.#reply(adapter, outbound, HELP_TEXT);
+        await this.#reply(adapter, outbound, HELP_TEXT, msg.messageId);
         return;
       }
       case "/whoami": {
@@ -247,13 +247,13 @@ export class ChannelRuntime {
           `chat: ${msg.chatId}`,
           `sender: ${msg.senderId}`,
         ].join("\n");
-        await this.#reply(adapter, outbound, text);
+        await this.#reply(adapter, outbound, text, msg.messageId);
         return;
       }
       case "/status": {
         const sessionId = this.#store.getSession(chatKey);
         if (sessionId === undefined) {
-          await this.#reply(adapter, outbound, "no session yet");
+          await this.#reply(adapter, outbound, "no session yet", msg.messageId);
           return;
         }
         try {
@@ -262,17 +262,17 @@ export class ChannelRuntime {
             `busy: ${state.busy ? "yes" : "no"}`,
             `active workers: ${state.activeWorkItemIds.length}`,
           ].join("\n");
-          await this.#reply(adapter, outbound, text);
+          await this.#reply(adapter, outbound, text, msg.messageId);
         } catch (error) {
           this.#logInbound(msg, `status failed: ${errorDetail(error)}`);
-          await this.#reply(adapter, outbound, "failed to get status");
+          await this.#reply(adapter, outbound, "failed to get status", msg.messageId);
         }
         return;
       }
       case "/cancel": {
         const sessionId = this.#store.getSession(chatKey);
         if (sessionId === undefined) {
-          await this.#reply(adapter, outbound, "no active session");
+          await this.#reply(adapter, outbound, "no active session", msg.messageId);
           return;
         }
         try {
@@ -281,10 +281,11 @@ export class ChannelRuntime {
             adapter,
             outbound,
             cancelled ? "cancelled" : "not running",
+            msg.messageId,
           );
         } catch (error) {
           this.#logInbound(msg, `cancel failed: ${errorDetail(error)}`);
-          await this.#reply(adapter, outbound, "failed to cancel");
+          await this.#reply(adapter, outbound, "failed to cancel", msg.messageId);
         }
         return;
       }
@@ -292,7 +293,7 @@ export class ChannelRuntime {
         this.#store.deleteSession(chatKey);
         const sessionId = await this.#bridge.createSession();
         this.#store.setSession(chatKey, sessionId);
-        await this.#reply(adapter, outbound, "started a new session");
+        await this.#reply(adapter, outbound, "started a new session", msg.messageId);
         return;
       }
       default: {
@@ -300,6 +301,7 @@ export class ChannelRuntime {
           adapter,
           outbound,
           `unknown command: ${command} (try /help)`,
+          msg.messageId,
         );
         return;
       }
@@ -326,7 +328,7 @@ export class ChannelRuntime {
     if (completedText !== undefined) {
       await this.#reply(adapter, outbound, completedText, msg.messageId);
     } else {
-      await this.#reply(adapter, outbound, "(run did not complete)");
+      await this.#reply(adapter, outbound, "(run did not complete)", msg.messageId);
     }
   }
 

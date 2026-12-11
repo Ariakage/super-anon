@@ -22,6 +22,7 @@ import type {
 
 export interface LarkRestClient {
   replyMessage(messageId: string, text: string): Promise<void>;
+  createChatMessage(chatId: string, text: string): Promise<void>;
 }
 
 export interface LarkWsHandle {
@@ -285,22 +286,22 @@ export class LarkAdapter implements ChannelAdapter {
   }
 
   /**
-   * Reply to an existing message. This adapter has no standalone
-   * send-to-chat path, so `opts.replyToId` (the triggering message,
-   * which the framework passes on its slow path) is required; without
-   * it the send fails explicitly instead of silently dropping text.
-   * REST errors propagate to the framework logger.
+   * Send text to a chat: as a reply to the triggering message when
+   * `opts.replyToId` is given (the framework's normal path), otherwise
+   * as a standalone chat message. REST errors propagate to the
+   * framework logger.
    */
   async send(
-    _ref: OutboundRef,
+    ref: OutboundRef,
     text: string,
     opts?: { replyToId?: string },
   ): Promise<void> {
     const replyToId = opts?.replyToId;
-    if (typeof replyToId !== "string" || replyToId.length === 0) {
-      throw new Error("Lark send requires replyToId in this adapter");
+    if (typeof replyToId === "string" && replyToId.length > 0) {
+      await this.#getRestClient().replyMessage(replyToId, text);
+      return;
     }
-    await this.#getRestClient().replyMessage(replyToId, text);
+    await this.#getRestClient().createChatMessage(ref.chatId, text);
   }
 
   #getRestClient(): LarkRestClient {
@@ -331,6 +332,29 @@ export class LarkAdapter implements ChannelAdapter {
               : "unknown error";
           throw new Error(
             `lark message reply failed (code ${String(code)}): ${detail}`,
+          );
+        }
+      },
+      createChatMessage: async (
+        chatId: string,
+        text: string,
+      ): Promise<void> => {
+        const response = await client.im.v1.message.create({
+          params: { receive_id_type: "chat_id" },
+          data: {
+            receive_id: chatId,
+            content: JSON.stringify({ text }),
+            msg_type: "text",
+          },
+        });
+        const code: unknown = response.code;
+        if (code !== 0) {
+          const detail =
+            typeof response.msg === "string" && response.msg.length > 0
+              ? response.msg
+              : "unknown error";
+          throw new Error(
+            `lark message create failed (code ${String(code)}): ${detail}`,
           );
         }
       },
