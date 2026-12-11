@@ -26,6 +26,44 @@ class FakeClient implements TuiSessionClient {
   sent: { sessionId: string; content: string }[] = [];
   cancelCalls: string[] = [];
   createCount = 0;
+  settings: Record<string, unknown> = { routerModel: "m1", defaultEffort: "medium" };
+  models: { id: string; tags?: string[]; effort?: string; benchmarks?: Record<string, number> }[] = [
+    { id: "m1", tags: ["fast"], benchmarks: { coding: 80 } },
+    { id: "m2" },
+  ];
+  savedSettings: Record<string, unknown>[] = [];
+  upserted: { id: string; tags?: string[]; effort?: string; benchmarks?: Record<string, number> }[] = [];
+
+  async getSettings() {
+    return { settings: this.settings as never, path: "/fake/settings.json" };
+  }
+
+  async saveSettings(next: never) {
+    this.savedSettings.push(next as Record<string, unknown>);
+    this.settings = next as Record<string, unknown>;
+    return { settings: next };
+  }
+
+  async listModels() {
+    return {
+      models: this.models as never,
+      reachableModelIds: ["m1", "m2"],
+      path: "/fake/models.json",
+    };
+  }
+
+  async upsertModel(entry: never) {
+    const model = entry as (typeof this.models)[number];
+    this.upserted.push(model);
+    this.models = [...this.models.filter((m) => m.id !== model.id), model];
+    return model as never;
+  }
+
+  async deleteModel(id: string) {
+    const before = this.models.length;
+    this.models = this.models.filter((m) => m.id !== id);
+    return { deleted: this.models.length < before };
+  }
   handler: ((event: ProtocolEvent) => void) | undefined = undefined;
   unsubscribed = false;
 
@@ -334,6 +372,120 @@ describe("command palette (slash typing and ctrl+p)", () => {
       await setup.waitFor(() => client.cancelCalls.length === 1);
       expect(client.cancelCalls).toEqual([SESSION_ID]);
       expect(client.sent).toEqual([]);
+    } finally {
+      await setup.dispose();
+    }
+  });
+});
+
+describe("model settings commands", () => {
+  test("/effort sets default and per-model; /tag and /score upsert entries; /model sets router", async () => {
+    const client = new FakeClient();
+    const app = new TuiApp({ client });
+    await app.init();
+    expect(app.settings?.routerModel).toBe("m1");
+
+    expect(await app.executeCommand("effort", "high")).toBe("handled");
+    expect(client.savedSettings.at(-1)).toMatchObject({ defaultEffort: "high" });
+
+    expect(await app.executeCommand("effort", "m2 low")).toBe("handled");
+    expect(client.savedSettings.at(-1)).toMatchObject({
+      modelEfforts: { m2: "low" },
+    });
+
+    expect(await app.executeCommand("effort", "bogus")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("usage: /effort");
+
+    expect(await app.executeCommand("tag", "m2 cheap")).toBe("handled");
+    expect(client.upserted.at(-1)).toMatchObject({ id: "m2", tags: ["cheap"] });
+
+    expect(await app.executeCommand("score", "m1 coding 95")).toBe("handled");
+    expect(client.upserted.at(-1)?.benchmarks).toMatchObject({ coding: 95 });
+
+    expect(await app.executeCommand("score", "m1 coding nope")).toBe("handled");
+    expect(app.transcript.at(-1)?.text).toContain("usage: /score");
+
+    expect(await app.executeCommand("model", "m2")).toBe("handled");
+    expect(client.savedSettings.at(-1)).toMatchObject({ routerModel: "m2" });
+    expect(app.settings?.routerModel).toBe("m2");
+  });
+});
+
+describe("model settings modals", () => {
+  test("/models opens the editor; typing tags and ctrl+s saves via upsert", async () => {
+    const client = new FakeClient();
+    const state = new TuiApp({ client });
+    await state.init();
+    const setup = await testRender(<AnonTuiApp state={state} onQuit={() => {}} />, {
+      width: 100,
+      height: 30,
+    });
+    try {
+      await setup.mockInput.typeText("/models");
+      await setup.flush();
+      setup.mockInput.pressEnter();
+      await setup.flush();
+      let frame = setup.captureCharFrame();
+      expect(frame).toContain("Models");
+      expect(frame).toContain("m1");
+
+      setup.mockInput.pressEnter();
+      await setup.flush();
+      frame = setup.captureCharFrame();
+      expect(frame).toContain("Edit model — m1");
+      expect(frame).toContain("Tags (comma separated)");
+      expect(frame).toContain("coding");
+
+      await setup.mockInput.typeText(", cheap");
+      await setup.waitFor(() => setup.captureCharFrame().includes("cheap"));
+      setup.mockInput.pressKey("s", { ctrl: true });
+      await setup.waitFor(() => client.upserted.length === 1);
+      expect(client.upserted[0]).toMatchObject({ id: "m1", tags: ["fast", "cheap"] });
+      expect(client.upserted[0]?.benchmarks).toMatchObject({ coding: 80 });
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("/settings modal saves router model and default effort", async () => {
+    const client = new FakeClient();
+    const state = new TuiApp({ client });
+    await state.init();
+    const setup = await testRender(<AnonTuiApp state={state} onQuit={() => {}} />, {
+      width: 100,
+      height: 30,
+    });
+    try {
+      setup.mockInput.pressKey("p", { ctrl: true });
+      await setup.mockInput.typeText("settings");
+      await setup.flush();
+      setup.mockInput.pressEnter();
+      await setup.flush();
+      let frame = setup.captureCharFrame();
+      expect(frame).toContain("Model settings");
+      expect(frame).toContain("Router model");
+      expect(frame).toContain("m2");
+
+      // down: move selection to m2; tab: effort; right: cycle effort; tab tab: save; enter.
+      setup.mockInput.pressKey("ARROW_DOWN");
+      await setup.flush();
+      setup.mockInput.pressTab();
+      await setup.flush();
+      setup.mockInput.pressKey("ARROW_RIGHT");
+      await setup.flush();
+      setup.mockInput.pressTab();
+      await setup.flush();
+      frame = setup.captureCharFrame();
+      expect(frame).toContain("Save");
+      setup.mockInput.pressTab();
+      // focus is now on Save? settings fields: model -> effort -> save -> cancel;
+      // two tabs from effort land on cancel, so tab back once via shift+tab path:
+      // simpler: ctrl+s saves from anywhere in the modal.
+      setup.mockInput.pressKey("s", { ctrl: true });
+      await setup.waitFor(() => client.savedSettings.length === 1);
+      const saved = client.savedSettings[0] as { routerModel?: string; defaultEffort?: string };
+      expect(saved.routerModel).toBe("m2");
+      expect(saved.defaultEffort).toBe("high");
     } finally {
       await setup.dispose();
     }

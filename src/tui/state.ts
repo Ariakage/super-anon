@@ -1,11 +1,15 @@
 import type {
+  AnonSettings,
   CreateSessionRequest,
   CreateSessionResponse,
+  ModelEntry,
   ProtocolEvent,
+  ReasoningEffort,
   SendMessageRequest,
   SendMessageResponse,
   WorkerRef,
 } from "../protocol/index.ts";
+import { REASONING_EFFORTS } from "../protocol/index.ts";
 import { TUI_COMMANDS } from "./commands.ts";
 
 /** Options accepted by {@link TuiSessionClient.subscribeEvents}. */
@@ -24,6 +28,15 @@ export interface TuiSessionClient {
   cancelSession(
     sessionId: string,
   ): Promise<import("../protocol/index.ts").CancelSessionResponse>;
+  getSettings(): Promise<{ settings: AnonSettings; path: string }>;
+  saveSettings(settings: AnonSettings): Promise<{ settings: AnonSettings }>;
+  listModels(): Promise<{
+    models: readonly ModelEntry[];
+    reachableModelIds: readonly string[];
+    path: string;
+  }>;
+  upsertModel(entry: ModelEntry): Promise<ModelEntry>;
+  deleteModel(id: string): Promise<{ deleted: boolean }>;
   sendMessage(
     sessionId: string,
     request: SendMessageRequest,
@@ -97,6 +110,12 @@ export class TuiApp {
   status = "connecting";
   /** Whether folded system/tool lines render expanded (ctrl-o toggles). */
   expanded = false;
+  /** Cached server settings (loaded on init and after saves). */
+  settings: AnonSettings | undefined = undefined;
+  /** Cached registry listing from the admin API, when loaded. */
+  modelsCache:
+    | { models: readonly ModelEntry[]; reachableModelIds: readonly string[] }
+    | undefined = undefined;
 
   readonly #deps: TuiAppDeps;
   #subscription: { unsubscribe(): Promise<void> } | undefined = undefined;
@@ -125,6 +144,23 @@ export class TuiApp {
       this.handleEvent(event),
     );
     this.status = "idle";
+    // Best-effort settings/models cache for display and commands; the
+    // TUI still works against a server without the admin API.
+    try {
+      const loaded = await this.#deps.client.getSettings();
+      this.settings = loaded.settings;
+    } catch {
+      // Settings stay undefined; commands refetch on demand.
+    }
+    try {
+      const listed = await this.#deps.client.listModels();
+      this.modelsCache = {
+        models: listed.models,
+        reachableModelIds: listed.reachableModelIds,
+      };
+    } catch {
+      // Models stay uncached; /models and popups refetch on demand.
+    }
     this.#notify();
   }
 
@@ -140,6 +176,56 @@ export class TuiApp {
   toggleExpanded(): void {
     this.expanded = !this.expanded;
     this.#notify();
+  }
+
+  /** Fetch and cache the server settings. */
+  async loadSettings(): Promise<AnonSettings> {
+    const loaded = await this.#deps.client.getSettings();
+    this.settings = loaded.settings;
+    this.#notify();
+    return loaded.settings;
+  }
+
+  /** Save settings via the admin API and update the cache. */
+  async saveSettings(next: AnonSettings): Promise<AnonSettings> {
+    const saved = await this.#deps.client.saveSettings(next);
+    this.settings = saved.settings;
+    this.#notify();
+    return saved.settings;
+  }
+
+  /** Fetch and cache the model registry listing. */
+  async loadModels(): Promise<{
+    models: readonly ModelEntry[];
+    reachableModelIds: readonly string[];
+  }> {
+    const listed = await this.#deps.client.listModels();
+    this.modelsCache = {
+      models: listed.models,
+      reachableModelIds: listed.reachableModelIds,
+    };
+    this.#notify();
+    return this.modelsCache;
+  }
+
+  /** Upsert one registry entry via the admin API and update the cache. */
+  async upsertModel(entry: ModelEntry): Promise<ModelEntry> {
+    const saved = await this.#deps.client.upsertModel(entry);
+    if (this.modelsCache !== undefined) {
+      const models = this.modelsCache.models.filter((m) => m.id !== saved.id);
+      models.push(saved);
+      this.modelsCache = { ...this.modelsCache, models };
+    }
+    this.#notify();
+    return saved;
+  }
+
+  async #currentSettings(): Promise<AnonSettings> {
+    try {
+      return await this.loadSettings();
+    } catch {
+      return this.settings ?? {};
+    }
   }
 
   /** Start a fresh session in place of the current one (unsubscribe, reset, create, subscribe). */
@@ -170,7 +256,6 @@ export class TuiApp {
    * Never throws: failures surface as `[error] …` system lines.
    */
   async executeCommand(name: string, args: string): Promise<"handled" | "quit"> {
-    void args;
     try {
       switch (name) {
         case "help": {
@@ -230,6 +315,129 @@ export class TuiApp {
         case "expand": {
           this.toggleExpanded();
           return "handled";
+        }
+        case "model": {
+          const target = args.trim();
+          if (target === "") {
+            const current = await this.#currentSettings();
+            const listed = await this.loadModels().catch(() => this.modelsCache);
+            const reachable = listed?.reachableModelIds ?? [];
+            this.transcript.push({
+              kind: "system",
+              text: `router model: ${current.routerModel ?? "(not set)"}\nreachable: ${reachable.join(", ") || "(none — open /settings)"}`,
+            });
+            break;
+          }
+          const current = await this.#currentSettings();
+          await this.saveSettings({ ...current, routerModel: target });
+          this.transcript.push({
+            kind: "system",
+            text: `Router model set to ${target} (applies next run).`,
+          });
+          break;
+        }
+        case "settings": {
+          const current = await this.#currentSettings();
+          this.transcript.push({
+            kind: "system",
+            text: `router model: ${current.routerModel ?? "(not set)"}\ndefault effort: ${current.defaultEffort ?? "—"}\nper-model effort overrides: ${Object.keys(current.modelEfforts ?? {}).length}`,
+          });
+          break;
+        }
+        case "models": {
+          const listed = await this.loadModels();
+          const lines =
+            listed.models.length === 0
+              ? "(no registry entries — use /tag or /score to add one)"
+              : listed.models
+                  .map(
+                    (m) =>
+                      `- ${m.id}${m.tags?.length ? ` [${m.tags.join(", ")}]` : ""}${m.effort ? ` effort=${m.effort}` : ""}`,
+                  )
+                  .join("\n");
+          this.transcript.push({ kind: "system", text: `Models:\n${lines}` });
+          break;
+        }
+        case "effort": {
+          const tokens = args.trim().split(/\s+/).filter((t) => t.length > 0);
+          const first = tokens[0] ?? "";
+          const second = tokens[1] ?? "";
+          const valid = (v: string): v is ReasoningEffort =>
+            (REASONING_EFFORTS as readonly string[]).includes(v);
+          if (tokens.length === 1 && valid(first)) {
+            const current = await this.#currentSettings();
+            await this.saveSettings({ ...current, defaultEffort: first });
+            this.transcript.push({
+              kind: "system",
+              text: `Default effort set to ${first} (applies next run).`,
+            });
+          } else if (tokens.length === 2 && valid(second)) {
+            const current = await this.#currentSettings();
+            await this.saveSettings({
+              ...current,
+              modelEfforts: { ...current.modelEfforts, [first]: second },
+            });
+            this.transcript.push({
+              kind: "system",
+              text: `Effort for ${first} set to ${second} (applies next run).`,
+            });
+          } else {
+            this.transcript.push({
+              kind: "system",
+              text: "usage: /effort <level> or /effort <modelId> <level>",
+            });
+          }
+          break;
+        }
+        case "tag": {
+          const match = args.trim().match(/^(\S+)\s+(.+)$/);
+          if (match === null) {
+            this.transcript.push({
+              kind: "system",
+              text: "usage: /tag <modelId> <tag>",
+            });
+            break;
+          }
+          const modelId = match[1] ?? "";
+          const tag = (match[2] ?? "").trim();
+          const listed = await this.loadModels();
+          const base = listed.models.find((m) => m.id === modelId) ?? { id: modelId };
+          const tags = [...new Set([...(base.tags ?? []), tag])];
+          await this.upsertModel({ ...base, tags });
+          this.transcript.push({
+            kind: "system",
+            text: `Tagged ${modelId} with "${tag}".`,
+          });
+          break;
+        }
+        case "score": {
+          const tokens = args.trim().split(/\s+/).filter((t) => t.length > 0);
+          const value = tokens.length === 3 ? Number(tokens[2]) : Number.NaN;
+          if (
+            tokens.length !== 3 ||
+            !Number.isFinite(value) ||
+            value < 0 ||
+            (tokens[2] ?? "").trim() === ""
+          ) {
+            this.transcript.push({
+              kind: "system",
+              text: "usage: /score <modelId> <benchmark> <value>",
+            });
+            break;
+          }
+          const modelId = tokens[0] ?? "";
+          const benchmark = tokens[1] ?? "";
+          const listed = await this.loadModels();
+          const base = listed.models.find((m) => m.id === modelId) ?? { id: modelId };
+          await this.upsertModel({
+            ...base,
+            benchmarks: { ...base.benchmarks, [benchmark]: value },
+          });
+          this.transcript.push({
+            kind: "system",
+            text: `Set ${benchmark} score of ${modelId} to ${value}.`,
+          });
+          break;
         }
         case "quit": {
           return "quit";

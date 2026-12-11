@@ -13,5 +13,6 @@ export * from "./model-registry/index.ts";
 export * from "./model-selector/index.ts";
 export * from "./provider-config/index.ts";
 export * from "./router/index.ts";
+export * from "./settings/index.ts";
 export * from "./tools/index.ts";
 export * from "./workers/index.ts";

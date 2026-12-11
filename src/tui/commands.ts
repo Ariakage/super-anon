@@ -17,6 +17,12 @@ export const TUI_COMMANDS: readonly TuiCommandMeta[] = [
   { name: "/cancel", description: "Cancel the active run" },
   { name: "/clear", description: "Clear the transcript view" },
   { name: "/expand", description: "Toggle folded event details" },
+  { name: "/model", description: "Choose the Router model (popup)" },
+  { name: "/effort", description: "Set default or per-model reasoning effort" },
+  { name: "/models", description: "Edit model tags, scores, effort (popup)" },
+  { name: "/tag", description: "Add a tag to a model: /tag <modelId> <tag>" },
+  { name: "/score", description: "Set a benchmark score: /score <modelId> <benchmark> <value>" },
+  { name: "/settings", description: "Open model settings (popup)" },
   { name: "/quit", description: "Quit the TUI" },
 ];
 
