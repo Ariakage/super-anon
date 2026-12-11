@@ -3,6 +3,7 @@ import {
   createDispatchTool,
   createHttpModelClient,
   createMemoryHooks,
+  createMemoryTools,
   defaultMemoryDbPath,
   createModelSelectorPicker,
   createNativeWorkerRunner,
@@ -169,6 +170,15 @@ export function createComposedSessionRunner(
     const toolRegistry = new ToolRegistry();
     const dispatchTool = createDispatchTool(dispatcher);
     toolRegistry.registerTool(dispatchTool.definition, dispatchTool.handler);
+    if (deps.memoryStore !== undefined) {
+      for (const tool of createMemoryTools({
+        store: deps.memoryStore,
+        ...(input.memoryScope !== undefined ? { scope: input.memoryScope } : {}),
+        sessionId: input.sessionId,
+      })) {
+        toolRegistry.registerTool(tool.definition, tool.handler);
+      }
+    }
     toolRegistry.registerTool(MODEL_SELECTOR_TOOL, (args) => {
       const filters: RankingFilters = {};
       if (typeof args["maxInputUsdPerMillionTokens"] === "number") {

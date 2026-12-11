@@ -14,6 +14,74 @@ import type {
 } from "./types.ts";
 
 const DEFAULT_MAX_TURNS = 20;
+const DEFAULT_SUMMARY_MAX_TOKENS = 8000;
+const DEFAULT_SUMMARY_KEEP_RECENT = 6;
+const SUMMARIZE_INSTRUCTION =
+  "Summarize the following conversation compactly as durable context for continuing it. Preserve facts, decisions, names, ids, file paths and user preferences. Do not add information that is not in the transcript.\n\n";
+
+/** Rough token estimate (chars / 4) used only as a summarization trigger. */
+export function estimateTokens(messages: readonly ModelMessage[]): number {
+  let chars = 0;
+  for (const message of messages) {
+    chars += message.content.length;
+    if (message.role === "assistant" && message.toolCalls !== undefined) {
+      chars += JSON.stringify(message.toolCalls).length;
+    }
+    if (message.role === "tool") {
+      chars += message.toolCallId.length + (message.toolName?.length ?? 0);
+    }
+  }
+  return Math.ceil(chars / 4);
+}
+
+function renderTranscript(messages: readonly ModelMessage[]): string {
+  return messages
+    .map((message) => {
+      if (message.role === "tool") {
+        return `tool(${message.toolName ?? message.toolCallId}): ${message.content}`;
+      }
+      let text = message.content;
+      if (message.role === "assistant" && message.toolCalls !== undefined) {
+        const calls = message.toolCalls
+          .map((call) => `${call.name}(${safeJson(call.arguments)})`)
+          .join(", ");
+        text += ` [tool calls: ${calls}]`;
+      }
+      return `${message.role}: ${text}`;
+    })
+    .join("\n");
+}
+
+function safeJson(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "null";
+  } catch {
+    return "null";
+  }
+}
+
+/**
+ * Resolves summarization settings. `false` disables; otherwise defaults
+ * apply. Invalid values are programmer errors (TypeError at construction).
+ */
+function resolveSummarization(
+  options: RouterDeps["summarizeContext"],
+): { maxEstimatedTokens: number; keepRecentMessages: number } | undefined {
+  if (options === false) {
+    return undefined;
+  }
+  const maxEstimatedTokens =
+    options?.maxEstimatedTokens ?? DEFAULT_SUMMARY_MAX_TOKENS;
+  const keepRecentMessages =
+    options?.keepRecentMessages ?? DEFAULT_SUMMARY_KEEP_RECENT;
+  if (!Number.isFinite(maxEstimatedTokens) || maxEstimatedTokens <= 0) {
+    throw new TypeError("summarizeContext.maxEstimatedTokens must be a positive finite number");
+  }
+  if (!Number.isInteger(keepRecentMessages) || keepRecentMessages < 0) {
+    throw new TypeError("summarizeContext.keepRecentMessages must be a non-negative integer");
+  }
+  return { maxEstimatedTokens, keepRecentMessages };
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -78,9 +146,13 @@ export class RouterLoop {
   readonly #deps: RouterDeps;
   readonly #maxTurns: number;
   readonly #now: () => Date;
+  readonly #summarization:
+    | { maxEstimatedTokens: number; keepRecentMessages: number }
+    | undefined;
 
   constructor(deps: RouterDeps) {
     this.#maxTurns = resolveMaxTurns(deps.model, deps.maxTurns);
+    this.#summarization = resolveSummarization(deps.summarizeContext);
     this.#deps = deps;
     this.#now = deps.now ?? (() => new Date());
   }
@@ -115,7 +187,7 @@ export class RouterLoop {
     if (recalled.length > 0) {
       history.push({
         role: "system",
-        content: `Recalled memory:\n${recalled.join("\n")}`,
+        content: `## Recalled memory\n\n${recalled.map((line) => `- ${line}`).join("\n")}`,
       });
     }
     history.push({ role: "user", content: input.userText });
@@ -128,6 +200,10 @@ export class RouterLoop {
     let lastText = "";
 
     for (;;) {
+      if (signal?.aborted) {
+        return { status: "cancelled", text: lastText, turns, toolCalls };
+      }
+      await this.#maybeSummarizeContext(history, input, signal);
       if (signal?.aborted) {
         return { status: "cancelled", text: lastText, turns, toolCalls };
       }
@@ -261,6 +337,90 @@ export class RouterLoop {
         };
       }
     }
+  }
+
+  /**
+   * Auto-summarization (V2-03): when the estimated context exceeds the
+   * configured budget, older middle turns are summarized by the Router
+   * model into one system message (kept recent turns stay verbatim),
+   * the summary is published as a router decision, and it is also
+   * recorded through the memory hooks as a durable session summary.
+   * Failures leave history untouched and never fail the run.
+   */
+  async #maybeSummarizeContext(
+    history: ModelMessage[],
+    input: RouterRunInput,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const config = this.#summarization;
+    if (config === undefined) {
+      return;
+    }
+    const first = history.findIndex((message) => message.role !== "system");
+    if (first < 0) {
+      return;
+    }
+    const endExclusive = history.length - config.keepRecentMessages;
+    if (endExclusive - first < 3) {
+      return;
+    }
+    if (estimateTokens(history) <= config.maxEstimatedTokens) {
+      return;
+    }
+    const region = history.slice(first, endExclusive);
+    let summary = "";
+    try {
+      const stream = this.#deps.modelClient.stream(
+        this.#deps.endpoint,
+        {
+          model: this.#deps.model,
+          messages: [
+            {
+              role: "user",
+              content: SUMMARIZE_INSTRUCTION + renderTranscript(region),
+            },
+          ],
+        },
+        {
+          ...(signal !== undefined ? { signal } : {}),
+          ...(this.#deps.modelTimeoutMs !== undefined
+            ? { timeoutMs: this.#deps.modelTimeoutMs }
+            : {}),
+        },
+      );
+      for await (const event of stream) {
+        if (signal?.aborted) {
+          return;
+        }
+        if (event.type === "text_delta") {
+          summary += event.text;
+        }
+      }
+    } catch (error) {
+      this.#reportHookError(error);
+      return;
+    }
+    const trimmed = summary.trim();
+    if (trimmed === "") {
+      return;
+    }
+    history.splice(first, endExclusive - first, {
+      role: "system",
+      content: `Context summary (earlier conversation):\n${trimmed}`,
+    });
+    this.#deps.sink.publish({
+      type: "router.decision",
+      decision: {
+        summary: `Summarized ${region.length} earlier messages`,
+        subtasks: [],
+      },
+    });
+    await this.#record({
+      sessionId: input.sessionId,
+      role: "assistant",
+      content: `Session summary: ${trimmed}`,
+      ...(input.memoryScope !== undefined ? { scope: input.memoryScope } : {}),
+    });
   }
 
   async #recall(input: RouterRunInput): Promise<readonly string[]> {

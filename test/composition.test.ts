@@ -237,7 +237,58 @@ describe("createComposedSessionRunner", () => {
       });
       expect(second.status).toBe("completed");
       expect(seenSystems[1]).toContain("Aurora");
-      expect(seenSystems[1]).toContain("Recalled memory:");
+      expect(seenSystems[1]).toContain("## Recalled memory");
+    } finally {
+      store.close();
+    }
+  });
+
+  test("router can call memory_search and see Markdown results from the store", async () => {
+    const store = openMemoryStore(":memory:");
+    try {
+      store.record({
+        sessionId: "old-session",
+        role: "user",
+        content: "Aurora launch moved to Friday",
+      });
+      const seenToolContents: string[] = [];
+      const modelClient = createFakeModelClient((_endpoint, request) => {
+        const toolMessage = request.messages.find((m) => m.role === "tool");
+        if (toolMessage === undefined) {
+          return [
+            {
+              type: "tool_call",
+              call: {
+                id: "search-1",
+                name: "memory_search",
+                arguments: { query: "Aurora launch" },
+              },
+            },
+            { type: "done", finishReason: "tool_calls" },
+          ] satisfies ModelEvent[];
+        }
+        seenToolContents.push(toolMessage.content);
+        return [
+          { type: "text_delta", text: "found it" },
+          { type: "done", finishReason: "stop" },
+        ] satisfies ModelEvent[];
+      });
+      const runner = createComposedSessionRunner({
+        modelClient,
+        providerConfig,
+        modelRegistry,
+        routerModelId: "router-model",
+        memoryStore: store,
+      });
+      const result = await runner({
+        sessionId: "s1",
+        userText: "when is the Aurora launch?",
+        sink: { publish: () => {} },
+      });
+      expect(result.status).toBe("completed");
+      expect(seenToolContents).toHaveLength(1);
+      expect(seenToolContents[0]).toContain('## Memories matching "Aurora launch"');
+      expect(seenToolContents[0]).toContain("Aurora launch moved to Friday");
     } finally {
       store.close();
     }

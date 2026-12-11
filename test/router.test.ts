@@ -290,7 +290,7 @@ describe("RouterLoop", () => {
     const result = await router.run({ sessionId: "s1", userText: "what do you recall?" });
 
     expect(result.status).toBe("completed");
-    expect(seenMessages.some((line) => line.includes("Recalled memory:"))).toBe(true);
+    expect(seenMessages.some((line) => line.includes("## Recalled memory"))).toBe(true);
     expect(seenMessages.some((line) => line.includes("fact one"))).toBe(true);
     expect(recorded).toEqual([
       { sessionId: "s1", role: "user", content: "what do you recall?" },
@@ -340,6 +340,87 @@ describe("RouterLoop", () => {
     );
     const result = await router.run({ sessionId: "s1", userText: "hi" });
     expect(result.status).toBe("completed");
+  });
+
+  test("auto-summarization compresses older turns, publishes a decision, and records a session summary", async () => {
+    const { events, sink } = collectingSink();
+    const registry = new ToolRegistry();
+    registry.registerTool(
+      {
+        name: "noop",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      },
+      () => "tool-result-text",
+    );
+    const recorded: MemoryHookEntry[] = [];
+    const requests: string[][] = [];
+    const modelClient = createFakeModelClient((_endpoint, request) => {
+      const texts = request.messages.map((m) => m.content);
+      requests.push(texts);
+      const joined = texts.join("\n");
+      if (joined.includes("Summarize the following conversation")) {
+        return [
+          { type: "text_delta", text: "User asked about Aurora; tool ping returned." },
+          { type: "done", finishReason: "stop" },
+        ] satisfies ModelEvent[];
+      }
+      if (joined.includes("Context summary (earlier conversation):")) {
+        return [
+          { type: "text_delta", text: "final answer" },
+          { type: "done", finishReason: "stop" },
+        ] satisfies ModelEvent[];
+      }
+      const toolCount = request.messages.filter((m) => m.role === "tool").length;
+      return [
+        {
+          type: "tool_call",
+          call: { id: `c${toolCount + 1}`, name: "noop", arguments: {} },
+        },
+        { type: "done", finishReason: "tool_calls" },
+      ] satisfies ModelEvent[];
+    });
+    const deps = {
+      ...makeDeps({
+        sink,
+        modelClient,
+        toolRegistry: registry,
+        memoryHooks: {
+          record: (entry: MemoryHookEntry) => {
+            recorded.push(entry);
+          },
+        },
+      }),
+      summarizeContext: { maxEstimatedTokens: 5, keepRecentMessages: 2 },
+    };
+    const router = new RouterLoop(deps);
+    const result = await router.run({
+      sessionId: "s1",
+      userText: "please investigate Aurora thoroughly and report back everything",
+    });
+
+    expect(result.status).toBe("completed");
+    expect(result.text).toBe("final answer");
+    // The summarizer ran exactly once, between the tool turns.
+    const summarizerCalls = requests.filter((texts) =>
+      texts.some((t) => t.includes("Summarize the following conversation")),
+    );
+    expect(summarizerCalls).toHaveLength(1);
+    expect(summarizerCalls[0]?.join("\n")).toContain("investigate Aurora");
+    // The final router request carries the summary system message and
+    // only the recent tool result — older turns are gone.
+    const finalSystem = requests[requests.length - 1] ?? [];
+    expect(finalSystem.some((t) => t.includes("Context summary (earlier conversation):"))).toBe(true);
+    expect(finalSystem.some((t) => t.includes("User asked about Aurora"))).toBe(true);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "router.decision" &&
+          e.decision.summary === "Summarized 3 earlier messages",
+      ),
+    ).toBe(true);
+    expect(
+      recorded.some((entry) => entry.content.startsWith("Session summary:")),
+    ).toBe(true);
   });
 
   test("invalid model or maxTurns is a TypeError at construction", () => {

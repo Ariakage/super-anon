@@ -63,6 +63,18 @@ export type SessionRunner = (
   input: RouterRunInput & { sink: RouterEventSink },
 ) => Promise<RouterRunResult>;
 
+/**
+ * Automatic context summarization (V2-03): when the estimated context
+ * grows past `maxEstimatedTokens`, older middle turns are summarized by
+ * the Router model itself into one system message (and recorded as a
+ * memory), keeping the most recent `keepRecentMessages` intact.
+ * `false` disables it; defaults: 8000 tokens / keep 6.
+ */
+export interface ContextSummarizationOptions {
+  maxEstimatedTokens?: number;
+  keepRecentMessages?: number;
+}
+
 export interface RouterDeps {
   modelClient: ModelClient;
   endpoint: ModelEndpoint;
@@ -77,6 +89,7 @@ export interface RouterDeps {
   };
   maxTurns?: number;
   modelTimeoutMs?: number;
+  summarizeContext?: ContextSummarizationOptions | false;
   memoryHooks?: MemoryHooks;
   onHookError?: (error: unknown) => void;
   now?: () => Date;
