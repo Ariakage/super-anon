@@ -13,31 +13,34 @@ Phase scope is confirmed in [0008](decisions/0008-v1-core-skeleton-scope.md). Th
 
 Status values: `todo`, `in progress`, `blocked`, `done` (verified).
 
-### v1: core skeleton
+### v1: lightweight local loop with concurrent Workers
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
 | V1-01 | Scaffold the Bun + TypeScript project: strict `tsconfig.json`, `package.json` scripts for type checking and tests, and the `anon` entry point | none | todo |
-| V1-02 | Model access layer: one interface with streaming, cancellation, and timeouts, a Magpie gateway backend, and model doubles for tests | V1-01 | todo |
+| V1-02 | Model access layer: one interface with streaming, cancellation, and timeouts; protocol adapters for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini; model doubles for tests | V1-01 | todo |
 | V1-03 | Tool runtime: a tool registry with argument validation, and an MCP client so models can use MCP tools such as search and fetch | V1-01 | todo |
-| V1-04 | Native agent loop: call the model, run tools, and feed results back until the task ends, with budgets and cancellation | V1-02, V1-03 | todo |
-| V1-05 | `anon` CLI: an interactive session and subcommands on top of the loop | V1-04 | todo |
-| V1-06 | ACP delegation: start third-party harnesses as ACP agents, decide their permission requests under anon's rules, collect results, and own each process's lifecycle | V1-03 | todo |
-| V1-07 | Model registry: per-model benchmark scores (coding, math, reasoning, SWE-bench, ...) plus cost and latency | V1-01 | todo |
-| V1-08 | Model-selection MCP: rank the models reachable through Magpie or direct providers on registry scores and online benchmark lookup | V1-03, V1-07, V1-09, V1-10 | todo |
-| V1-09 | Magpie agent plugin in connect-only mode: `magpie.agent` in `package.json` and the agent definition, added from local JSON or the Hub; anon reads the gateway address, dedicated key, and model catalog that Magpie writes, and disconnecting restores the previous configuration | V1-02 | todo |
-| V1-10 | Direct provider backend: provider API keys configured in anon, used when anon is not connected to Magpie | V1-02 | todo |
+| V1-04 | Router loop: the strong model calls tools and feeds results back until the task ends, with budgets and cancellation | V1-02, V1-03 | todo |
+| V1-05 | `anon` CLI: an interactive session and subcommands, as the first implementation of the channel input and output interface | V1-04, V1-12 | todo |
+| V1-06 | ACP Workers: a generic ACP client on `@agentclientprotocol/sdk` (protocol version 1) that starts harnesses from their configured launch commands, decides their permission requests under anon's rules, and owns each process's lifecycle; acceptance with Codex (`codex-acp`) and Gemini CLI (`gemini --acp`) | V1-03, V1-11 | todo |
+| V1-07 | Model registry: `~/.config/anon/models.json` with a schema and validation, per-model benchmark scores plus cost and latency, and an example file; no shipped scores | V1-01 | todo |
+| V1-08 | Model-selection MCP: deterministic ranking by task-type weights with cost and latency filters, used by the Router with online lookup for the final pick, falling back to the local ranking | V1-03, V1-07, V1-09, V1-10 | todo |
+| V1-09 | Magpie agent plugin in connect-only mode, in a folder of this repository: `magpie.agent` in `package.json` and the agent definition, writing `~/.config/anon/magpie.json`; anon watches and hot-reloads the file; disconnect restores it | V1-02 | todo |
+| V1-10 | Direct provider endpoints: generic base URL, API key, protocol, and models per endpoint, with no vendor presets | V1-02 | todo |
+| V1-11 | Work items and native Workers: the work item state interface, isolated contexts, native sub-agents on picked models, and concurrent dispatch with limits and reporting back to the Router | V1-04 | todo |
+| V1-12 | Reserved v2 interfaces, defined without implementation: channel input and output, and memory hooks in the Router's loop | V1-04 | todo |
 
-### Next stage
+### v2: full Super Agent
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| N-01 | `Anon` chat service: a resident service with WeChat, Lark, and Telegram adapters, group and @-mention triggers, QR-code login, and replies to the source channel | v1 | todo |
-| N-02 | Full team dispatch: the strong model dispatches a small team of native sub-agents and ACP harnesses and merges the result | v1 | todo |
+| V2-01 | `Anon` chat service: WeChat, Lark, and Telegram adapters on the channel interface, QR-code login, event triggers such as @-mentions, and replies to the source channel | v1 | todo |
+| V2-02 | Fast-path and slow-path filter for incoming chat messages | V2-01 | todo |
+| V2-03 | Long-term memory shared across sessions, with on-demand recall through the memory hooks | v1 | todo |
+| V2-04 | Long-task fault tolerance (Watchdog) and collaboration or shared state across Workers where needed | v1 | todo |
+| V2-05 | Publish the Magpie plugin to npm and list it in Magpie's plugin market | V1-09 | todo |
 
-### Not yet scheduled
-
-- Long-term memory shared across sessions ([0007](decisions/0007-shared-long-term-memory.md)).
+V2-05 is not a v2 feature: it can happen whenever the plugin is stable, and is listed here only because it follows v1.
 
 ## Checkpoints
 
